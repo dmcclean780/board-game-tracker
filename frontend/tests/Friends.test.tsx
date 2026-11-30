@@ -91,11 +91,11 @@ test("cancelling the add popup clears the box and the error", async () => {
 test("removing a friend asks for confirmation first", async () => {
   (api as jest.Mock).mockResolvedValue(reply(true, [{ id: "b", display_name: "Bo" }]));
   await render(<Friends />);
-  await fireEvent.press(await screen.findByText("Remove"));
+  await fireEvent.press(await screen.findByLabelText("Remove Bo"));
   expect(api).not.toHaveBeenCalledWith("/friends/b", "t", expect.anything());
   await fireEvent.press(screen.getByText("Cancel"));
   expect(screen.queryByText("Confirm remove")).toBeNull();
-  await fireEvent.press(screen.getByText("Remove"));
+  await fireEvent.press(screen.getByLabelText("Remove Bo"));
   (api as jest.Mock).mockResolvedValue(reply(true, [], 204));
   await fireEvent.press(screen.getByText("Confirm remove"));
   expect(api).toHaveBeenCalledWith("/friends/b", "t", { method: "DELETE" });

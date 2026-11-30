@@ -1,14 +1,17 @@
 import { useFocusEffect } from "expo-router";
-import { Fragment, useCallback, useState } from "react";
-import { View } from "react-native";
+import { MaterialCommunityIcons } from "@expo/vector-icons";
+import { useCallback, useState } from "react";
+import { Pressable, View } from "react-native";
 import { api, useAuth } from "../../auth";
 import { Button, Field, Message, Popup, Screen, Text } from "../../components/ui";
 import { useLive } from "../../live";
+import { useTheme } from "../../theme";
 
 type Friend = { id: string; display_name: string };
 
 export default function Friends() {
   const { session, me, refreshMe } = useAuth();
+  const { c } = useTheme();
   const token = session!.access_token;
   const [friends, setFriends] = useState<Friend[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -89,19 +92,19 @@ export default function Friends() {
       <Message error text={error} />
       {friends?.length === 0 && <Message text="No friends yet. Share your friend code or enter a friend's code above." />}
       {friends?.map((f) => (
-        <Fragment key={f.id}>
-          <Text>{f.display_name}</Text>
-          {removing?.id === f.id ? (
-            <>
-              <Message text={`Remove ${f.display_name}? You will no longer be friends with each other.`} />
-              <Button title="Confirm remove" onPress={() => remove(f)} />
-              <Button secondary title="Cancel" onPress={() => setRemoving(null)} />
-            </>
-          ) : (
-            <Button secondary title="Remove" onPress={() => setRemoving(f)} />
-          )}
-        </Fragment>
+        <View key={f.id} style={{ flexDirection: "row", alignItems: "center" }}>
+          <Text style={{ flex: 1 }}>{f.display_name}</Text>
+          <Pressable accessibilityRole="button" accessibilityLabel={`Remove ${f.display_name}`} hitSlop={8} onPress={() => setRemoving(f)}>
+            <MaterialCommunityIcons name="account-remove" size={22} color={c.muted} />
+          </Pressable>
+        </View>
       ))}
+
+      <Popup title="Remove friend" visible={!!removing} onClose={() => setRemoving(null)}>
+        <Message text={`Remove ${removing?.display_name}? You will no longer be friends with each other.`} />
+        <Button title="Confirm remove" onPress={() => remove(removing!)} />
+        <Button secondary title="Cancel" onPress={() => setRemoving(null)} />
+      </Popup>
 
       <Popup title="Your friend code" visible={showCode} onClose={closeCode}>
         <Text style={{ fontSize: 24, fontWeight: "600" }} selectable>{shown}</Text>
