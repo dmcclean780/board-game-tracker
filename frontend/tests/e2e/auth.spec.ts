@@ -221,7 +221,7 @@ test("two users become friends by friend code, and see each other's changes with
   await expect(ada.getByText("Bo", { exact: true })).toBeVisible();
   // Bo did not reload, yet sees Ada; removing her ends it for Ada, also without a reload.
   await expect(bo.getByText("Ada", { exact: true })).toBeVisible();
-  await bo.getByRole("button", { name: "Remove" }).click();
+  await bo.getByRole("button", { name: "Remove Ada" }).click();
   await bo.getByRole("button", { name: "Confirm remove" }).click();
   await expect(bo.getByText("No friends yet.")).toBeVisible();
   await expect(ada.getByText("No friends yet.")).toBeVisible();

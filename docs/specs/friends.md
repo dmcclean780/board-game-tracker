@@ -30,18 +30,21 @@ All routes need a valid bearer token ([AUTH-14](authentication.md)); otherwise `
   Tests: integration `purging_a_user_removes_their_friendships`
 - **FRI-10** `removed`: the code and the add box were always on the screen; now FRI-15 to FRI-17.
 - **FRI-11** `removed`: now FRI-17.
-- **FRI-12** "Remove" asks first ("Remove <name>? You will no longer be friends with each other."); "Confirm remove" calls `DELETE /friends/{id}`, "Cancel" backs out.
-  Tests: jest `Friends.test.tsx` `removing a friend asks for confirmation first`; e2e `two users become friends by friend code, and see each other's changes without reloading`
+- **FRI-12** `removed`: now FRI-19 and FRI-20.
 - **FRI-13** In the code popup (FRI-16), "New code" asks first ("Your old code will stop working. Your friends stay."); "Confirm new code" calls `POST /me/friend-code` and the popup shows the new code; "Cancel" backs out. A failure shows "Could not make a new code. Try again."
   Tests: jest `a new code asks for confirmation inside the popup, then refreshes the user`; failure: none
 - **FRI-14** With no Friends the list says "No friends yet. Share your friend code or enter a friend's code above."
   Tests: jest `with no friends yet the screen says so, and your code stays hidden until asked for`; e2e `two users become friends by friend code, and see each other's changes without reloading`
-- **FRI-15** The Friends screen (`/friends`) has two buttons at the top, "Show code" and "Add friend", then the Friends list, each Friend with "Remove". The friend code is not on the screen until "Show code" is pressed.
+- **FRI-15** The Friends screen (`/friends`) has two buttons at the top, "Show code" and "Add friend", then the Friends list (FRI-19). The friend code is not on the screen until "Show code" is pressed.
   Tests: jest `with no friends yet the screen says so, and your code stays hidden until asked for`; e2e `two users become friends by friend code, and see each other's changes without reloading`
 - **FRI-16** "Show code" opens a popup "Your friend code" with the code as `XXXX-XXXX`, "Copy", "New code" and "Close". "Copy" puts the code on the clipboard and shows "Copied.", or "Could not copy the code." Escape, the device back button, a tap outside the popup and "Close" all close it.
   Tests: jest `the code popup copies the code`, `with no friends yet the screen says so, and your code stays hidden until asked for` (Close); Escape, back and tap outside: none; copy failure: none
 - **FRI-17** "Add friend" opens a popup "Add a friend" with a "Friend code" box, "Add" and "Cancel". "Add" sends the box's text; on failure the server's reason (FRI-4) shows inside the popup, which stays open; on success the popup closes and the list reloads. Closing it (including "Cancel") clears the box and the error.
   Tests: jest `an add error stays in the popup; a success closes it and lists the friend`, `cancelling the add popup clears the box and the error`; e2e `two users become friends by friend code, and see each other's changes without reloading`
+- **FRI-19** Each Friend is one row: their name, with a remove icon at the end of the same row, labelled "Remove <name>" for screen readers.
+  Tests: jest `removing a friend asks for confirmation first`; e2e `two users become friends by friend code, and see each other's changes without reloading`
+- **FRI-20** The remove icon opens a popup "Remove friend" saying "Remove <name>? You will no longer be friends with each other." "Confirm remove" calls `DELETE /friends/{id}`; "Cancel" closes it.
+  Tests: jest `removing a friend asks for confirmation first`; e2e `two users become friends by friend code, and see each other's changes without reloading`; Escape, back and tap outside: none
 - **FRI-18** The Friends list loads when the screen is opened and reloads by itself when the server says it changed ([LIVE-4](live-updates.md), [LIVE-5](live-updates.md), [LIVE-7](live-updates.md)): another User adding, removing or renaming a Friend shows without a reload. A shown friend code follows a replacement made in another tab ([LIVE-14](live-updates.md)).
   Tests: jest `the list refetches when the server says friends changed`; e2e `two users become friends by friend code, and see each other's changes without reloading`; the code following another tab: none
 
