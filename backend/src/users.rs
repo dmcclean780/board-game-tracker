@@ -1,4 +1,5 @@
 use crate::auth::{Auth, AppState, AuthUser};
+use crate::sessions;
 use axum::{extract::State, http::StatusCode, Json};
 use chrono::{DateTime, Duration, Utc};
 use serde::{Deserialize, Serialize};
@@ -70,16 +71,25 @@ pub async fn update_me(State(s): State<AppState>, u: AuthUser, Json(b): Json<Upd
     if name.is_empty() {
         return Err(StatusCode::UNPROCESSABLE_ENTITY);
     }
-    let r: Option<Row> = sqlx::query_as(
+    let fail = |_| StatusCode::INTERNAL_SERVER_ERROR;
+    let mut tx = s.db.begin().await.map_err(fail)?;
+    let r: Row = sqlx::query_as(
         "UPDATE users SET display_name = $2 WHERE id = $1 RETURNING id, email, display_name, deletion_requested_at, friend_code",
     )
     .bind(u.id)
     .bind(name)
-    .fetch_optional(&s.db)
+    .fetch_optional(&mut *tx)
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-    r.map(|r| Json(r.into())).ok_or(StatusCode::NOT_FOUND)
+    .map_err(fail)?
+    .ok_or(StatusCode::NOT_FOUND)?;
+    // The new name reaches every Session the User is linked in, or nothing changes.
+    sessions::relabel(&mut tx, u.id, name, false).await.map_err(fail)?;
+    tx.commit().await.map_err(fail)?;
+    Ok(Json(r.into()))
 }
+
+/// What a deleted account's linked Players are called from then on.
+pub const DELETED_PLAYER: &str = "Deleted player";
 
 /// Replace the signed-in User's friend code; the old one stops working and Friends stay.
 #[utoipa::path(post, path = "/me/friend-code", responses((status = 200, body = Me), (status = 401), (status = 404)))]
@@ -127,7 +137,11 @@ pub async fn purge_expired(db: &PgPool, auth: &Auth) -> Result<usize, sqlx::Erro
         // Keep the row (and retry tomorrow) unless the provider confirmed the account is gone.
         match res {
             Ok(r) if r.status().is_success() || r.status() == reqwest::StatusCode::NOT_FOUND => {
-                sqlx::query("DELETE FROM users WHERE id = $1").bind(id).execute(db).await?;
+                // The users_deleting trigger takes their Groups and ungrouped Sessions; Group Sessions stay.
+                let mut tx = db.begin().await?;
+                sessions::relabel(&mut tx, id, DELETED_PLAYER, true).await?;
+                sqlx::query("DELETE FROM users WHERE id = $1").bind(id).execute(&mut *tx).await?;
+                tx.commit().await?;
                 purged += 1;
             }
             Ok(r) => eprintln!("purge {id}: provider returned {}", r.status()),
