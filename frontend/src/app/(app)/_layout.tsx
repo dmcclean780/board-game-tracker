@@ -12,7 +12,7 @@ export default function AppLayout() {
   const section = SECTIONS.some((x) => inSection(path, x));
   return (
     <View style={{ flex: 1, backgroundColor: c.bg }}>
-      <Header title={path.startsWith("/settings") ? "Settings" : TITLES[path] ?? "Session"} back={!section} />
+      <Header title={path.startsWith("/settings") ? "Settings" : TITLES[path] ?? (path.startsWith("/groups/") ? "Group" : "Session")} back={!section} />
       <View style={{ flex: 1, backgroundColor: c.bg }}><Slot /></View>
       {section && <Footer />}
     </View>

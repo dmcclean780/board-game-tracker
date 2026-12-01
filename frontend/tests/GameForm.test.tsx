@@ -143,3 +143,21 @@ test("a partner may itself be linked, and the whole chain wins together", async 
   await fireEvent.press(screen.getByLabelText("Player 1 won"));
   await waitFor(() => expect(sent().result.players).toMatchObject({ Ada: { winner: true }, Bo: { winner: true, ally: "Ada" }, Cy: { winner: true, ally: "Bo" } }));
 });
+
+test("with group members each player is picked from the group or typed in, and picked members are linked", async () => {
+  const onChange = jest.fn();
+  const members = [{ id: "u1", display_name: "Ada" }, { id: "u2", display_name: "Bo" }];
+  await render(<GameForm gameId="fake" onChange={onChange} members={members} />);
+  await pick("Player 1", "u1");
+  // A member already playing cannot be picked again; typing a guest stays possible.
+  await pick("Player 2", "u1");
+  await pick("Player 2", "");
+  await type("Player 2 name", "Guest");
+  await waitFor(() => expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ players: ["Ada", "Guest"], player_users: ["u1", null] })));
+  expect(screen.queryByLabelText("Player 1 name")).toBeNull();
+});
+
+test("without a group nobody is linked", async () => {
+  const onChange = await fill();
+  await waitFor(() => expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ player_users: [null, null] })));
+});
