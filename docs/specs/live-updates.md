@@ -24,7 +24,7 @@ An open tab learns by itself that something it shows has changed (for example so
   Tests: integration `purge_notifies_friends`
 - **LIVE-8** The server closes the socket when the token expires; the app then reconnects with its refreshed token (LIVE-11).
   Tests: integration `ws_closes_when_the_token_expires`
-- **LIVE-9** Messages carry only a `type` (`ready`, `friends` or `me`), never data. The tab refetches over the ordinary routes, which check the token as usual, so a socket that outlives its User's rights shows nothing.
+- **LIVE-9** Messages carry only a `type` (`ready`, `friends`, `me`, `groups` or `sessions`), never data. The tab refetches over the ordinary routes, which check the token as usual, so a socket that outlives its User's rights shows nothing.
   Tests: integration (the tests above compare the exact text)
 - **LIVE-10** The changes are announced by the database (`NOTIFY bgt_events`, from triggers in `0005_live_events.sql`), and every backend instance relays them to its own sockets, so it does not matter which instance a User is connected to. Every writer is covered, including the purge's cascade.
   Tests: integration `purge_notifies_friends` (a plain SQL delete); several instances: none
@@ -36,17 +36,19 @@ An open tab learns by itself that something it shows has changed (for example so
   Tests: jest `Live.test.tsx` `'ready' makes every listener refetch, and an unmounted listener hears nothing`, `sends the access token first, then tells listeners what changed`; the Friends screen: jest `Friends.test.tsx` `the list refetches when the server says friends changed`
 - **LIVE-14** A `me` message makes the app reload the signed-in User (`GET /me`), so a new friend code or name made in another tab shows here.
   Tests: none (the same call as sign-in; checked by hand)
+- **LIVE-16** Group and Session changes send `{"type":"groups"}` and `{"type":"sessions"}` as [GRP-14](groups.md) describes; the Results screen, the Groups tab and Group pages listen ([SES-36](sessions.md), [GRP-17](groups.md)).
+  Tests: integration `ws_tells_members_about_group_changes_and_sessions`; jest `Results.test.tsx` `the filter asks for one group's sessions, or those in no group, and live changes refetch`, `Groups.test.tsx` `live changes reload the group`
 - **LIVE-15** Stopping (signing out) closes the socket and does not reconnect.
   Tests: jest `stopping closes the socket and does not reconnect`; signing out closing it: none
 
 ## Interfaces
 
-`GET /ws`, upgrade to WebSocket. Client to server: one text message, the access token. Server to client: `{"type":"ready"}`, `{"type":"friends"}`, `{"type":"me"}`. It is not in `/openapi.json`, which cannot describe a WebSocket. Database: channel `bgt_events` with payload `{"user": <uuid>, "type": "friends"|"me"}`; triggers `friendships_changed` and `users_changed`.
+`GET /ws`, upgrade to WebSocket. Client to server: one text message, the access token. Server to client: `{"type":"ready"}`, `{"type":"friends"}`, `{"type":"me"}`, `{"type":"groups"}`, `{"type":"sessions"}`. It is not in `/openapi.json`, which cannot describe a WebSocket. Database: channel `bgt_events` with payload `{"user": <uuid>, "type": "friends"|"me"|"groups"|"sessions"}`; triggers `friendships_changed` and `users_changed` (`0005_live_events.sql`), and `group_members_changed`, `groups_renamed` and `sessions_changed` (`0006_groups.sql`).
 
 ## Not yet
 
-Only the Friends screen and the signed-in User listen; Results and other screens do not. A change made while a backend instance's database listener is reconnecting is not pushed (the tab still catches up at its next `ready` or when it is opened). No "reconnecting" banner. Native iOS and Android.
+The Session screen and Settings do not listen. A change made while a backend instance's database listener is reconnecting is not pushed (the tab still catches up at its next `ready` or when it is opened). No "reconnecting" banner. Native iOS and Android.
 
 ## Code
 
-`backend/src/live.rs` (hub, listener, `/ws`), `backend/src/auth.rs` (`verify`), `db/migrations/0005_live_events.sql`, `frontend/src/live.ts` (`openLive`, `useLive`), `frontend/src/auth.tsx` (opens the socket), `frontend/src/app/(app)/friends.tsx`.
+`backend/src/live.rs` (hub, listener, `/ws`), `backend/src/auth.rs` (`verify`), `db/migrations/0005_live_events.sql`, `frontend/src/live.ts` (`openLive`, `useLive`), `frontend/src/auth.tsx` (opens the socket), `frontend/src/app/(app)/friends.tsx`, `frontend/src/app/(app)/results.tsx`, `frontend/src/app/(app)/groups/`, `db/migrations/0006_groups.sql`.
