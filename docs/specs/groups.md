@@ -41,7 +41,7 @@ All routes need a valid bearer token ([AUTH-14](authentication.md)); otherwise `
 - **GRP-15** The Groups tab lists the User's Groups as cards (name, then the members' names), or "No groups yet. Make one and add your friends." "New group" opens a popup with "Group name", "Create" (disabled while blank; a `422` reason is shown) and "Cancel"; creating opens the new Group.
   Tests: jest `Groups.test.tsx` `lists your groups and creates one`, `a group in the list shows its members and opens`
 - **GRP-16** A Group page shows the name, the members (the owner marked "(owner)"), and the Group's results as Results cards ([SES-9](sessions.md)) or "No sessions in this group yet." The owner also sees "Remove <name>" for each other member (with confirmation), an "Add a friend" dropdown of their Friends not yet in the Group with "Add", a "Group name" box with "Rename", and "Delete group" (with confirmation). Any other member sees only "Leave group" (with confirmation). After leaving, deleting, or the Group disappearing, the page goes to the Groups tab.
-  Tests: jest `Groups.test.tsx` `the owner adds a friend, removes a member, renames and deletes`, `a member sees the group and its results, and can leave but not manage it`
+  Tests: jest `Groups.test.tsx` `the owner adds a friend, removes a member, renames and deletes`, `a member sees the group and its results, and can leave but not manage it`, `the server's reason for a refused change is shown, and a group that is gone sends you back`, `a group that cannot be loaded says so`
 - **GRP-17** The Groups tab and a Group page refetch on `groups` messages, and a Group page also refetches its results on `sessions`.
   Tests: jest `Groups.test.tsx` `live changes reload the group`
 

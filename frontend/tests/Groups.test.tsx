@@ -95,3 +95,20 @@ test("live changes reload the group", async () => {
   await act(async () => mockLive.groups());
   expect(await screen.findByText("Renamed")).toBeTruthy();
 });
+
+test("the server's reason for a refused change is shown, and a group that is gone sends you back", async () => {
+  serve({ "/groups/g1": tuesday, "/friends": [cy], "/sessions?group=g1": [], "POST /groups/g1/members": 422 });
+  await render(<GroupDetail />);
+  await fireEvent(await screen.findByLabelText("Add a friend"), "valueChange", "u3");
+  await fireEvent.press(screen.getByText("Add"));
+  expect(await screen.findByText("422")).toBeTruthy();
+  serve({ "/groups/g1": 404 });
+  await act(async () => mockLive.groups());
+  expect(mockRouter.replace).toHaveBeenCalledWith("/groups");
+});
+
+test("a group that cannot be loaded says so", async () => {
+  serve({ "/groups/g1": 500, "/sessions?group=g1": [] });
+  await render(<GroupDetail />);
+  expect(await screen.findByText("Could not load the group. Try again.")).toBeTruthy();
+});

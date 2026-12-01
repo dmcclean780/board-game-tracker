@@ -124,6 +124,15 @@ pub async fn restore_me(State(s): State<AppState>, u: AuthUser) -> StatusCode {
     set_deletion(&s.db, u.id, "UPDATE users SET deletion_requested_at = NULL WHERE id = $1").await
 }
 
+/// Deletes the User row once their linked Players are renamed. The users_deleting trigger takes their Groups and
+/// ungrouped Sessions; their Sessions in other Users' Groups stay.
+async fn forget(db: &PgPool, id: Uuid) -> Result<(), sqlx::Error> {
+    let mut tx = db.begin().await?;
+    sessions::relabel(&mut tx, id, DELETED_PLAYER, true).await?;
+    sqlx::query("DELETE FROM users WHERE id = $1").bind(id).execute(&mut *tx).await?;
+    tx.commit().await
+}
+
 /// Permanently delete Users whose grace period is over; returns how many were removed.
 /// Safe to run repeatedly or from several instances: provider 404s count as done and the row delete is idempotent.
 pub async fn purge_expired(db: &PgPool, auth: &Auth) -> Result<usize, sqlx::Error> {
@@ -137,11 +146,7 @@ pub async fn purge_expired(db: &PgPool, auth: &Auth) -> Result<usize, sqlx::Erro
         // Keep the row (and retry tomorrow) unless the provider confirmed the account is gone.
         match res {
             Ok(r) if r.status().is_success() || r.status() == reqwest::StatusCode::NOT_FOUND => {
-                // The users_deleting trigger takes their Groups and ungrouped Sessions; Group Sessions stay.
-                let mut tx = db.begin().await?;
-                sessions::relabel(&mut tx, id, DELETED_PLAYER, true).await?;
-                sqlx::query("DELETE FROM users WHERE id = $1").bind(id).execute(&mut *tx).await?;
-                tx.commit().await?;
+                forget(db, id).await?;
                 purged += 1;
             }
             Ok(r) => eprintln!("purge {id}: provider returned {}", r.status()),

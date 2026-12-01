@@ -164,11 +164,7 @@ pub async fn create_session(State(s): State<AppState>, u: AuthUser, Json(n): Jso
         return Err(bad("duration must be positive"));
     }
     check(&n.game, &n.players, &n.result).map_err(|m| bad(&m))?;
-    let members = match n.group_id {
-        Some(g) => Some(members(&s.db, g).await.map_err(|_| (ERR, String::new()))?),
-        None => None,
-    };
-    let links = check_links(u.id, n.players.len(), n.player_users, members.as_ref()).map_err(|m| bad(&m))?;
+    let links = links_for(&s.db, u.id, &n).await?;
     let id: Uuid = sqlx::query_scalar(
         "INSERT INTO sessions (owner_id, game, played_on, notes, duration_minutes, players, result, group_id, player_users)
          VALUES ($1, $2, COALESCE($3, CURRENT_DATE), $4, $5, $6, $7, $8, $9) RETURNING id",
@@ -230,8 +226,15 @@ pub async fn delete_session(State(s): State<AppState>, u: AuthUser, Path(id): Pa
     }
 }
 
-async fn members(db: &PgPool, group: Uuid) -> Result<HashSet<Uuid>, sqlx::Error> {
-    Ok(sqlx::query_scalar("SELECT user_id FROM group_members WHERE group_id = $1").bind(group).fetch_all(db).await?.into_iter().collect())
+/// The links `n` may store, checked against its Group's members (see `check_links`).
+async fn links_for(db: &PgPool, recorder: Uuid, n: &NewSession) -> Result<Vec<Option<Uuid>>, (StatusCode, String)> {
+    let members: Option<HashSet<Uuid>> = match n.group_id {
+        Some(g) => Some(
+            sqlx::query_scalar("SELECT user_id FROM group_members WHERE group_id = $1").bind(g).fetch_all(db).await.map_err(|_| (ERR, String::new()))?.into_iter().collect(),
+        ),
+        None => None,
+    };
+    check_links(recorder, n.players.len(), n.player_users.clone(), members.as_ref()).map_err(|m| (StatusCode::UNPROCESSABLE_ENTITY, m))
 }
 
 /// The links to store, one per Player: only a Group's Sessions link Players, only to distinct members,
