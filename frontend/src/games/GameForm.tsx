@@ -4,7 +4,7 @@ import { api, useAuth } from "../auth";
 import { Button, Checkbox, Field, Heading, Message, Select, Text } from "../components/ui";
 import { useTheme } from "../theme";
 import { Entry, useGameData } from "./data";
-import type { GameStep } from "./index";
+import type { GameStep, Member } from "./index";
 
 /** A field of the `form` in a Game's data file; see backend/games/core (`Field`) and docs/adr/0018. */
 type FieldDef = {
@@ -23,8 +23,9 @@ type FieldDef = {
 type FormDef = { min_players: number; max_players: number; default_players: number; setup?: FieldDef[]; player: FieldDef[] };
 type Data = Record<string, Entry[]> & { form: FormDef };
 type Row = Record<string, any>;
-type Value = { players: string[]; result: unknown } | null;
-type Props = { gameId: string; onChange: (v: Value) => void; step?: GameStep };
+type Value = { players: string[]; player_users: (string | null)[]; result: unknown } | null;
+/** `members`: the chosen Group's; each player is then one of them or a typed-in name. */
+type Props = { gameId: string; onChange: (v: Value) => void; step?: GameStep; members?: Member[] };
 
 // The data arrives from the server, so the form waits for it; once loaded it stays mounted so nothing typed is lost.
 export function GameForm(props: Props) {
@@ -32,7 +33,7 @@ export function GameForm(props: Props) {
   return data ? <Body data={data} {...props} /> : <Text>Loading options…</Text>;
 }
 
-function Body({ data: d, gameId, onChange, step }: Props & { data: Data }) {
+function Body({ data: d, gameId, onChange, step, members = [] }: Props & { data: Data }) {
   const { c } = useTheme();
   const { session } = useAuth();
   const { form } = d;
@@ -42,7 +43,7 @@ function Body({ data: d, gameId, onChange, step }: Props & { data: Data }) {
   const [all, setAll] = useState<Row[]>(() => {
     const rows: Row[] = [];
     for (let i = 0; i < form.max_players; i++) {
-      rows.push({ name: "", ...Object.fromEntries(form.player.map((f) => [f.key, f.type === "select" && !f.blank ? offered(d, f, 0).find((e) => !held(d, f, rows, -1, e)) ?.id ?? "" : empty(f)])) });
+      rows.push({ name: "", user: null, ...Object.fromEntries(form.player.map((f) => [f.key, f.type === "select" && !f.blank ? offered(d, f, 0).find((e) => !held(d, f, rows, -1, e)) ?.id ?? "" : empty(f)])) });
     }
     return rows;
   });
@@ -71,9 +72,12 @@ function Body({ data: d, gameId, onChange, step }: Props & { data: Data }) {
     return false;
   };
   const setupValue = (f: FieldDef) => (f.type === "select" ? (offered(d, f, count).some((e) => e.id === setup[f.key]) ? setup[f.key] : offered(d, f, count)[0].id) : setup[f.key]);
-  const nameOf = (i: number) => rows[i].name.trim() || `Player ${i + 1}`;
+  const nameOf = (i: number) => member(rows[i])?.display_name ?? (rows[i].name.trim() || `Player ${i + 1}`);
 
-  const players = rows.map((r) => r.name.trim());
+  /** The member a row is, while that member is still in the chosen Group. */
+  const member = (r: Row) => members.find((m) => m.id === r.user);
+  const players = rows.map((r) => member(r)?.display_name ?? r.name.trim());
+  const player_users = rows.map((r) => member(r)?.id ?? null);
   const result: Record<string, any> = Object.fromEntries((form.setup ?? []).map((f) => [f.key, setupValue(f)]));
   result.players = Object.fromEntries(
     rows.map((r, i) => [
@@ -86,6 +90,7 @@ function Body({ data: d, gameId, onChange, step }: Props & { data: Data }) {
 
   // Ask the server whether the Session is acceptable; the form only reports a value once it says yes.
   const body = JSON.stringify({ players, result });
+  const linked = JSON.stringify(player_users);
   useEffect(() => {
     onChange(null);
     let live = true;
@@ -96,7 +101,7 @@ function Body({ data: d, gameId, onChange, step }: Props & { data: Data }) {
         if (!live) return;
         if (res.status === 204) {
           setError(null);
-          onChange({ players, result });
+          onChange({ players, player_users, result });
         } else setError(res.status === 422 ? await res.text() : failed);
       } catch {
         if (live) setError(failed);
@@ -106,7 +111,7 @@ function Body({ data: d, gameId, onChange, step }: Props & { data: Data }) {
       live = false;
       clearTimeout(t);
     };
-  }, [body]);
+  }, [body, linked]);
 
   const set = (i: number, patch: Row) =>
     setAll((rs) => {
@@ -222,7 +227,18 @@ function Body({ data: d, gameId, onChange, step }: Props & { data: Data }) {
           {rows.map((r, i) => (
             <View key={i} style={{ gap: 8, borderWidth: 1, borderColor: c.line, backgroundColor: c.surface, borderRadius: 8, padding: 12 }}>
               <Text style={{ fontWeight: "600" }}>Player {i + 1}</Text>
-              <Field label={`Player ${i + 1} name`} hint="e.g. Ada" autoCapitalize="words" value={r.name} onChangeText={(name) => set(i, { name })} />
+              {members.length > 0 && (
+                <Select
+                  label={`Player ${i + 1}`}
+                  value={member(r)?.id ?? ""}
+                  options={[{ value: "", label: "Someone else (type a name)" }, ...members.map((m) => {
+                    const taken = rows.some((o, j) => j !== i && o.user === m.id);
+                    return { value: m.id, label: taken ? `${m.display_name} (playing)` : m.display_name, disabled: taken };
+                  })]}
+                  onChange={(user) => set(i, { user: user || null })}
+                />
+              )}
+              {!member(r) && <Field label={`Player ${i + 1} name`} hint="e.g. Ada" autoCapitalize="words" value={r.name} onChangeText={(name) => set(i, { name })} />}
               {form.player.map((f) => playerField(r, i, f))}
             </View>
           ))}

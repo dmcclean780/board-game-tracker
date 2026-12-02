@@ -7,7 +7,7 @@ jest.mock("expo-router", () => ({ router: { back: jest.fn() }, useLocalSearchPar
 
 const root = {
   id: "s1", game: "root", played_on: "2026-11-20", notes: "Close game", duration_minutes: 45, players: ["Ada", "Bo"], result: {},
-  game_name: "Root", winners: ["Ada"],
+  game_name: "Root", winners: ["Ada"], group_name: "Tuesday", recorder_id: "u2", recorded_by: "Bo", can_delete: true,
   details: {
     setup: [{ title: "Map", value: "Autumn" }, { title: "Victory", value: "Points" }],
     players: [{ name: "Ada", summary: "Vagabond · 3" }, { name: "Bo", summary: "Eyrie Dynasties · 20" }],
@@ -34,4 +34,14 @@ test("marks the winners, and only the winners", async () => {
   expect(await screen.findByLabelText("Ada, winner, Vagabond · 3")).toBeTruthy();
   expect(screen.getByLabelText("Bo, Eyrie Dynasties · 20")).toBeTruthy();
   expect(screen.queryByLabelText(/Bo, winner/)).toBeNull();
+});
+
+test("shows the group and recorder, and offers delete only to the recorder or group owner", async () => {
+  await render(<SessionDetail />);
+  expect(await screen.findByText("Tuesday · Recorded by Bo")).toBeTruthy();
+  expect(screen.getByText("Delete session")).toBeTruthy();
+  (api as jest.Mock).mockResolvedValue({ ok: true, json: async () => ({ ...root, can_delete: false }) });
+  await render(<SessionDetail />);
+  await screen.findByText("Tuesday · Recorded by Bo");
+  expect(screen.queryByText("Delete session")).toBeNull();
 });

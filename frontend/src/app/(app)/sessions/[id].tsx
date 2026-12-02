@@ -3,6 +3,7 @@ import { router, useLocalSearchParams } from "expo-router";
 import { useEffect, useState } from "react";
 import { StyleSheet, View } from "react-native";
 import { api, useAuth } from "../../../auth";
+import { recordedLine } from "../../../components/sessions";
 import { Button, Message, Screen, Text } from "../../../components/ui";
 import type { Session } from "../../../games";
 import { useTheme } from "../../../theme";
@@ -18,7 +19,7 @@ const st = StyleSheet.create({
 
 export default function SessionDetail() {
   const { id } = useLocalSearchParams<{ id: string }>();
-  const { session: auth } = useAuth();
+  const { session: auth, me } = useAuth();
   const { c } = useTheme();
   const [s, setS] = useState<Session | null>(null);
   const [confirming, setConfirming] = useState(false);
@@ -45,6 +46,7 @@ export default function SessionDetail() {
             <Text style={st.game}>{s.game_name}</Text>
             <Text style={{ color: c.muted }}>{s.played_on}{s.duration_minutes ? ` · ${s.duration_minutes} minutes` : ""}</Text>
           </View>
+          <Text style={{ color: c.muted }}>{recordedLine(s, me?.id)}</Text>
           {s.details.setup.map((x) => (
             <View key={x.title} style={st.setup}>
               <Text style={[st.title, { color: c.muted }]}>{x.title}</Text>
@@ -65,7 +67,7 @@ export default function SessionDetail() {
       )}
       {s?.notes ? <Text>{s.notes}</Text> : null}
       <Message error text={error} />
-      {s && (confirming ? (
+      {s?.can_delete && (confirming ? (
         <>
           <Button title="Confirm delete" onPress={remove} />
           <Button secondary title="Cancel" onPress={() => setConfirming(false)} />

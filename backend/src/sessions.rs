@@ -1,11 +1,12 @@
 use crate::auth::{AppState, AuthUser};
-use axum::{extract::{Path, State}, http::StatusCode, Json};
+use axum::{extract::{Path, Query, State}, http::StatusCode, Json};
 use bgt_games::{Details, GameEntry};
 use std::sync::OnceLock;
 use chrono::{DateTime, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use sqlx::FromRow;
+use sqlx::{FromRow, PgConnection, PgPool};
+use std::collections::HashSet;
 use utoipa::ToSchema;
 use uuid::Uuid;
 
@@ -51,9 +52,18 @@ pub struct Session {
     pub notes: Option<String>,
     pub duration_minutes: Option<i32>,
     pub players: Vec<String>,
+    /// The User each Player is linked to, by position; null for a typed-in name.
+    pub player_users: Vec<Option<Uuid>>,
     /// The Game's own Result format; see the Game's business rules.
     pub result: Value,
     pub created_at: DateTime<Utc>,
+    pub group_id: Option<Uuid>,
+    pub group_name: Option<String>,
+    /// Who recorded it; null once their account is deleted.
+    pub recorder_id: Option<Uuid>,
+    pub recorded_by: Option<String>,
+    /// The signed-in User recorded it or owns its Group.
+    pub can_delete: bool,
     /// The Game's display name.
     #[sqlx(skip)]
     pub game_name: String,
@@ -89,9 +99,42 @@ pub struct NewSession {
     pub duration_minutes: Option<i32>,
     pub players: Vec<String>,
     pub result: Value,
+    /// Every Group member who played sees the Session; the recorder must be in the Group.
+    pub group_id: Option<Uuid>,
+    /// The Group member each Player is, by position; null (or left out) for a typed-in name. Needs `group_id`.
+    pub player_users: Option<Vec<Option<Uuid>>>,
 }
 
-const COLUMNS: &str = "id, game, played_on, notes, duration_minutes, players, result, created_at";
+#[derive(Deserialize)]
+pub struct ListQuery {
+    /// A Group id, or `none` for Sessions in no Group.
+    group: Option<String>,
+}
+
+/// What the list shows, parsed once from the query string.
+enum Only {
+    All,
+    NoGroup,
+    Group(Uuid),
+}
+
+impl TryFrom<ListQuery> for Only {
+    type Error = StatusCode;
+    fn try_from(q: ListQuery) -> Result<Self, StatusCode> {
+        match q.group.as_deref() {
+            None => Ok(Only::All),
+            Some("none") => Ok(Only::NoGroup),
+            Some(id) => id.parse().map(Only::Group).map_err(|_| StatusCode::BAD_REQUEST),
+        }
+    }
+}
+
+/// The Sessions $1 can see: those they recorded and those of every Group they are in now.
+const VISIBLE: &str = "SELECT s.id, s.game, s.played_on, s.notes, s.duration_minutes, s.players, s.player_users, s.result, s.created_at,
+        s.group_id, g.name AS group_name, s.owner_id AS recorder_id, r.display_name AS recorded_by,
+        COALESCE(s.owner_id = $1 OR g.owner_id = $1, false) AS can_delete
+    FROM sessions s LEFT JOIN groups g ON g.id = s.group_id LEFT JOIN users r ON r.id = s.owner_id
+    WHERE (s.owner_id = $1 OR s.group_id IN (SELECT group_id FROM group_members WHERE user_id = $1))";
 const ERR: StatusCode = StatusCode::INTERNAL_SERVER_ERROR;
 
 /// The Games a Session can be recorded for.
@@ -121,10 +164,11 @@ pub async fn create_session(State(s): State<AppState>, u: AuthUser, Json(n): Jso
         return Err(bad("duration must be positive"));
     }
     check(&n.game, &n.players, &n.result).map_err(|m| bad(&m))?;
-    let row = sqlx::query_as(&format!(
-        "INSERT INTO sessions (owner_id, game, played_on, notes, duration_minutes, players, result)
-         VALUES ($1, $2, COALESCE($3, CURRENT_DATE), $4, $5, $6, $7) RETURNING {COLUMNS}"
-    ))
+    let links = links_for(&s.db, u.id, &n).await?;
+    let id: Uuid = sqlx::query_scalar(
+        "INSERT INTO sessions (owner_id, game, played_on, notes, duration_minutes, players, result, group_id, player_users)
+         VALUES ($1, $2, COALESCE($3, CURRENT_DATE), $4, $5, $6, $7, $8, $9) RETURNING id",
+    )
     .bind(u.id)
     .bind(&n.game)
     .bind(n.played_on)
@@ -132,42 +176,153 @@ pub async fn create_session(State(s): State<AppState>, u: AuthUser, Json(n): Jso
     .bind(n.duration_minutes)
     .bind(&n.players)
     .bind(&n.result)
+    .bind(n.group_id)
+    .bind(&links)
     .fetch_one(&s.db)
     .await
     .map_err(|_| (ERR, String::new()))?;
-    Ok((StatusCode::CREATED, Json(Session::described(row))))
+    let row = visible(&s.db, u.id, id).await.map_err(|_| (ERR, String::new()))?.ok_or((ERR, String::new()))?;
+    Ok((StatusCode::CREATED, Json(row)))
 }
 
-/// The signed-in User's Sessions, newest play date first.
-#[utoipa::path(get, path = "/sessions", responses((status = 200, body = Vec<Session>), (status = 401)))]
-pub async fn list_sessions(State(s): State<AppState>, u: AuthUser) -> Result<Json<Vec<Session>>, StatusCode> {
-    sqlx::query_as::<_, Session>(&format!("SELECT {COLUMNS} FROM sessions WHERE owner_id = $1 ORDER BY played_on DESC, created_at DESC"))
+/// The Sessions the signed-in User recorded or can see through a Group, newest play date first.
+/// `?group=<id>` keeps one Group's; `?group=none` keeps those in no Group.
+#[utoipa::path(get, path = "/sessions", params(("group" = Option<String>, Query)), responses((status = 200, body = Vec<Session>), (status = 400), (status = 401)))]
+pub async fn list_sessions(State(s): State<AppState>, u: AuthUser, Query(q): Query<ListQuery>) -> Result<Json<Vec<Session>>, StatusCode> {
+    let (none, group) = match Only::try_from(q)? {
+        Only::All => (false, None),
+        Only::NoGroup => (true, None),
+        Only::Group(g) => (false, Some(g)),
+    };
+    sqlx::query_as::<_, Session>(&format!(
+        "{VISIBLE} AND (NOT $2 OR s.group_id IS NULL) AND ($3::uuid IS NULL OR s.group_id = $3) ORDER BY s.played_on DESC, s.created_at DESC"
+    ))
         .bind(u.id)
+        .bind(none)
+        .bind(group)
         .fetch_all(&s.db)
         .await
         .map(|rows| Json(rows.into_iter().map(Session::described).collect()))
         .map_err(|_| ERR)
 }
 
-/// One Session; 404 if it is not the signed-in User's.
-#[utoipa::path(get, path = "/sessions/{id}", params(("id" = Uuid, Path)), responses((status = 200, body = Session), (status = 401), (status = 404)))]
-pub async fn get_session(State(s): State<AppState>, u: AuthUser, Path(id): Path<Uuid>) -> Result<Json<Session>, StatusCode> {
-    sqlx::query_as::<_, Session>(&format!("SELECT {COLUMNS} FROM sessions WHERE id = $1 AND owner_id = $2"))
-        .bind(id)
-        .bind(u.id)
-        .fetch_optional(&s.db)
-        .await
-        .map_err(|_| ERR)?
-        .map(|r| Json(r.described()))
-        .ok_or(StatusCode::NOT_FOUND)
+async fn visible(db: &PgPool, user: Uuid, id: Uuid) -> Result<Option<Session>, sqlx::Error> {
+    Ok(sqlx::query_as::<_, Session>(&format!("{VISIBLE} AND s.id = $2")).bind(user).bind(id).fetch_optional(db).await?.map(Session::described))
 }
 
-/// Delete a Session; 404 if it is not the signed-in User's.
+/// One Session; 404 if the signed-in User cannot see it.
+#[utoipa::path(get, path = "/sessions/{id}", params(("id" = Uuid, Path)), responses((status = 200, body = Session), (status = 401), (status = 404)))]
+pub async fn get_session(State(s): State<AppState>, u: AuthUser, Path(id): Path<Uuid>) -> Result<Json<Session>, StatusCode> {
+    visible(&s.db, u.id, id).await.map_err(|_| ERR)?.map(Json).ok_or(StatusCode::NOT_FOUND)
+}
+
+/// Delete a Session; its recorder or its Group's owner may. 404 for anyone else.
 #[utoipa::path(delete, path = "/sessions/{id}", params(("id" = Uuid, Path)), responses((status = 204), (status = 401), (status = 404)))]
 pub async fn delete_session(State(s): State<AppState>, u: AuthUser, Path(id): Path<Uuid>) -> StatusCode {
-    match sqlx::query("DELETE FROM sessions WHERE id = $1 AND owner_id = $2").bind(id).bind(u.id).execute(&s.db).await {
+    match sqlx::query("DELETE FROM sessions s WHERE id = $1 AND (owner_id = $2 OR group_id IN (SELECT id FROM groups WHERE owner_id = $2))").bind(id).bind(u.id).execute(&s.db).await {
         Ok(r) if r.rows_affected() == 1 => StatusCode::NO_CONTENT,
         Ok(_) => StatusCode::NOT_FOUND,
         Err(_) => ERR,
+    }
+}
+
+/// The links `n` may store, checked against its Group's members (see `check_links`).
+async fn links_for(db: &PgPool, recorder: Uuid, n: &NewSession) -> Result<Vec<Option<Uuid>>, (StatusCode, String)> {
+    let members: Option<HashSet<Uuid>> = match n.group_id {
+        Some(g) => Some(
+            sqlx::query_scalar("SELECT user_id FROM group_members WHERE group_id = $1").bind(g).fetch_all(db).await.map_err(|_| (ERR, String::new()))?.into_iter().collect(),
+        ),
+        None => None,
+    };
+    check_links(recorder, n.players.len(), n.player_users.clone(), members.as_ref()).map_err(|m| (StatusCode::UNPROCESSABLE_ENTITY, m))
+}
+
+/// The links to store, one per Player: only a Group's Sessions link Players, only to distinct members,
+/// and only a member records for a Group. `members` is the Group's, when there is one.
+fn check_links(recorder: Uuid, players: usize, links: Option<Vec<Option<Uuid>>>, members: Option<&HashSet<Uuid>>) -> Result<Vec<Option<Uuid>>, String> {
+    let links = links.unwrap_or_else(|| vec![None; players]);
+    if links.len() != players {
+        return Err("player_users must have one entry per player".into());
+    }
+    let linked: Vec<Uuid> = links.iter().flatten().copied().collect();
+    if linked.iter().collect::<HashSet<_>>().len() != linked.len() {
+        return Err("each member can play only once".into());
+    }
+    match members {
+        None if !linked.is_empty() => Err("only a group's session can link players to members".into()),
+        Some(m) if !m.contains(&recorder) => Err("you are not in that group".into()),
+        Some(m) if linked.iter().any(|l| !m.contains(l)) => Err("every linked player must be in the group".into()),
+        _ => Ok(links),
+    }
+}
+
+/// `wanted`, or `wanted (2)`, `wanted (3)`... whichever no other Player has.
+fn unique_name(taken: &[&String], wanted: &str) -> String {
+    let free = |n: &str| !taken.iter().any(|t| t.as_str() == n);
+    std::iter::once(wanted.to_owned()).chain((2..).map(|k| format!("{wanted} ({k})"))).find(|n| free(n)).expect("names are endless")
+}
+
+#[derive(FromRow)]
+struct Linked {
+    id: Uuid,
+    game: String,
+    players: Vec<String>,
+    player_users: Vec<Option<Uuid>>,
+    result: Value,
+}
+
+/// Gives `user` the name `name` in every Session they are linked in, in the players list and the Result;
+/// `unlink` also drops the link (their account is going). Runs in the caller's transaction.
+pub async fn relabel(tx: &mut PgConnection, user: Uuid, name: &str, unlink: bool) -> Result<(), sqlx::Error> {
+    let rows: Vec<Linked> = sqlx::query_as("SELECT id, game, players, player_users, result FROM sessions WHERE $1 = ANY(player_users) FOR UPDATE")
+        .bind(user)
+        .fetch_all(&mut *tx)
+        .await?;
+    for mut r in rows {
+        let Some(i) = r.player_users.iter().position(|p| *p == Some(user)) else { continue };
+        let others: Vec<&String> = r.players.iter().enumerate().filter(|(j, _)| *j != i).map(|(_, p)| p).collect();
+        let new = unique_name(&others, name);
+        if let Some(g) = registry().iter().find(|g| g.id == r.game) {
+            (g.rename)(&mut r.result, &r.players[i], &new);
+        }
+        r.players[i] = new;
+        if unlink {
+            r.player_users[i] = None;
+        }
+        sqlx::query("UPDATE sessions SET players = $2, player_users = $3, result = $4 WHERE id = $1")
+            .bind(r.id)
+            .bind(&r.players)
+            .bind(&r.player_users)
+            .bind(&r.result)
+            .execute(&mut *tx)
+            .await?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_clashing_name_gets_the_first_free_suffix() {
+        let (ada, ada2) = ("Ada".to_owned(), "Ada (2)".to_owned());
+        assert_eq!(unique_name(&[], "Ada"), "Ada");
+        assert_eq!(unique_name(&[&ada], "Bo"), "Bo");
+        assert_eq!(unique_name(&[&ada], "Ada"), "Ada (2)");
+        assert_eq!(unique_name(&[&ada, &ada2], "Ada"), "Ada (3)");
+    }
+
+    #[test]
+    fn links_need_a_group_and_distinct_members_in_it() {
+        let (me, bo, cy) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+        let group: HashSet<Uuid> = [me, bo].into();
+        assert_eq!(check_links(me, 2, None, None).unwrap(), [None, None]);
+        assert_eq!(check_links(me, 2, Some(vec![Some(bo), None]), Some(&group)).unwrap(), [Some(bo), None]);
+        assert!(check_links(me, 2, Some(vec![Some(bo)]), Some(&group)).is_err());
+        assert!(check_links(me, 2, Some(vec![Some(bo), Some(bo)]), Some(&group)).is_err());
+        assert!(check_links(me, 2, Some(vec![Some(bo), None]), None).is_err());
+        assert!(check_links(me, 2, Some(vec![Some(cy), None]), Some(&group)).is_err());
+        assert!(check_links(cy, 2, None, Some(&group)).is_err());
     }
 }
