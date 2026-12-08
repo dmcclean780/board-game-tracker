@@ -5,6 +5,7 @@ use utoipa::{OpenApi, ToSchema};
 
 pub mod auth;
 pub mod friends;
+pub mod groups;
 pub mod live;
 pub mod sessions;
 pub mod users;
@@ -17,7 +18,7 @@ pub struct Health {
 }
 
 #[derive(OpenApi)]
-#[openapi(paths(health, users::me, users::delete_me, users::update_me, users::restore_me, users::new_friend_code, friends::list_friends, friends::add_friend, friends::remove_friend, sessions::list_games, sessions::get_game, sessions::check_game, sessions::create_session, sessions::list_sessions, sessions::get_session, sessions::delete_session), components(schemas(Health, users::Me, users::UpdateMe, friends::Friend, friends::AddFriend, sessions::GameInfo, sessions::Session, sessions::NewSession, sessions::CheckSession)))]
+#[openapi(paths(health, users::me, users::delete_me, users::update_me, users::restore_me, users::new_friend_code, friends::list_friends, friends::add_friend, friends::remove_friend, groups::list_groups, groups::get_group, groups::create_group, groups::rename_group, groups::delete_group, groups::add_member, groups::remove_member, sessions::list_games, sessions::get_game, sessions::check_game, sessions::create_session, sessions::list_sessions, sessions::get_session, sessions::delete_session), components(schemas(Health, users::Me, users::UpdateMe, friends::Friend, friends::AddFriend, groups::Group, groups::GroupName, groups::AddMember, sessions::GameInfo, sessions::Session, sessions::NewSession, sessions::CheckSession)))]
 pub struct ApiDoc;
 
 /// Liveness plus database connectivity check.
@@ -41,6 +42,10 @@ pub fn app(state: AppState) -> Router {
         .route("/me/friend-code", post(users::new_friend_code))
         .route("/friends", get(friends::list_friends).post(friends::add_friend))
         .route("/friends/{id}", delete(friends::remove_friend))
+        .route("/groups", get(groups::list_groups).post(groups::create_group))
+        .route("/groups/{id}", get(groups::get_group).patch(groups::rename_group).delete(groups::delete_group))
+        .route("/groups/{id}/members", post(groups::add_member))
+        .route("/groups/{id}/members/{user_id}", delete(groups::remove_member))
         .route("/games", get(sessions::list_games))
         .route("/games/{id}", get(sessions::get_game))
         .route("/games/{id}/check", post(sessions::check_game))

@@ -153,6 +153,26 @@ pub fn check_session<G: Game>(players: &[String], result: &Value) -> Result<(), 
     G::check(players, &result)
 }
 
+/// Renames a Player inside a Result: their key in `players` and every player field of type `player` naming them.
+pub fn rename_player(form: &Form, result: &mut Value, old: &str, new: &str) {
+    let Some(players) = result.get_mut("players").and_then(Value::as_object_mut) else { return };
+    if let Some(p) = players.remove(old) {
+        players.insert(new.to_owned(), p);
+    }
+    for p in players.values_mut() {
+        for f in form.player.iter().filter(|f| f.kind == Kind::Player) {
+            if p.get(&f.key).and_then(Value::as_str) == Some(old) {
+                p[&f.key] = Value::from(new);
+            }
+        }
+    }
+}
+
+fn rename<G: Game>(result: &mut Value, old: &str, new: &str) {
+    let form: Form = serde_json::from_value(data::<G>()["form"].clone()).unwrap_or_else(|e| panic!("{} form is invalid: {e}", G::NAME));
+    rename_player(&form, result, old, new)
+}
+
 /// A Game with its type erased, so the app can hold them all in one list.
 pub struct GameEntry {
     pub id: &'static str,
@@ -160,10 +180,12 @@ pub struct GameEntry {
     pub data: fn() -> Value,
     pub check: fn(&[String], &Value) -> Result<(), String>,
     pub describe: fn(&Value) -> Option<(Vec<String>, Details)>,
+    /// Renames a Player in a stored Result; see `rename_player`.
+    pub rename: fn(&mut Value, &str, &str),
 }
 
 pub fn entry<G: Game>() -> GameEntry {
-    GameEntry { id: G::ID, name: G::NAME, data: data::<G>, check: check_session::<G>, describe: describe::<G> }
+    GameEntry { id: G::ID, name: G::NAME, data: data::<G>, check: check_session::<G>, describe: describe::<G>, rename: rename::<G> }
 }
 
 #[cfg(test)]
@@ -203,6 +225,16 @@ mod tests {
         assert_eq!(winners, ["n=7"]);
         assert_eq!(serde_json::to_value(details).unwrap(), json!({ "setup": [{ "title": "N", "value": "7" }], "players": [{ "name": "a", "summary": "s" }] }));
         assert!(describe::<Pass>(&json!("x")).is_none());
+    }
+
+    #[test]
+    fn renames_a_player_key_and_every_player_field_naming_them() {
+        let form: Form = serde_json::from_value(json!({ "min_players": 1, "max_players": 4, "default_players": 2, "player": [
+            { "key": "score", "label": "s", "type": "number" },
+            { "key": "partner", "label": "p", "type": "player", "via": "f", "when_flag": "c" } ] })).unwrap();
+        let mut r = json!({ "map": "Ada", "players": { "Ada": { "score": 1, "partner": null }, "Bo": { "score": 2, "partner": "Ada" } } });
+        rename_player(&form, &mut r, "Ada", "Cy");
+        assert_eq!(r, json!({ "map": "Ada", "players": { "Cy": { "score": 1, "partner": null }, "Bo": { "score": 2, "partner": "Cy" } } }));
     }
 
     #[test]

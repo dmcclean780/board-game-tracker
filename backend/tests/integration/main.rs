@@ -565,3 +565,267 @@ async fn purge_notifies_friends() {
     sqlx::query("DELETE FROM users WHERE id = $1").bind(ada_id).execute(&pool).await.unwrap();
     assert_eq!(next_text(&mut wb, 3).await, r#"{"type":"friends"}"#);
 }
+
+// ---- Groups ----
+
+fn json(body: &str) -> serde_json::Value {
+    serde_json::from_str(body).unwrap_or_else(|e| panic!("{e}: {body}"))
+}
+
+/// Creates a Group owned by `t` and returns its id.
+async fn new_group(pool: &PgPool, t: &str, name: &str) -> String {
+    let (status, body) = send(pool, "POST", "/groups", t, serde_json::json!({ "name": name })).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    json(&body)["id"].as_str().unwrap().to_owned()
+}
+
+async fn add_member(pool: &PgPool, t: &str, group: &str, user: Uuid) -> (StatusCode, String) {
+    send(pool, "POST", &format!("/groups/{group}/members"), t, serde_json::json!({ "user_id": user })).await
+}
+
+async fn group_names(pool: &PgPool, t: &str) -> Vec<String> {
+    let (_, body) = call(pool, "GET", "/groups", Some(t)).await;
+    json(&body).as_array().unwrap().iter().map(|g| g["name"].as_str().unwrap().to_owned()).collect()
+}
+
+/// Ada owns "Tuesday" with her Friend Bo in it; Cy is Bo's Friend but not Ada's.
+struct Club {
+    ada: String,
+    ada_id: Uuid,
+    bo: String,
+    bo_id: Uuid,
+    cy: String,
+    cy_id: Uuid,
+    group: String,
+}
+
+async fn club(pool: &PgPool) -> Club {
+    let (ada, ada_id, _) = sign_up(pool, "Ada").await;
+    let (bo, bo_id, bo_code) = sign_up(pool, "Bo").await;
+    let (cy, cy_id, cy_code) = sign_up(pool, "Cy").await;
+    add_friend(pool, &ada, &bo_code).await;
+    add_friend(pool, &bo, &cy_code).await;
+    let group = new_group(pool, &ada, "Tuesday").await;
+    assert_eq!(add_member(pool, &ada, &group, bo_id).await.0, StatusCode::CREATED);
+    Club { ada, ada_id, bo, bo_id, cy, cy_id, group }
+}
+
+/// Root between Ada and Bo, both linked, in `group`.
+fn group_session(c: &Club) -> serde_json::Value {
+    let mut s = root_session();
+    s["group_id"] = c.group.clone().into();
+    s["player_users"] = serde_json::json!([c.ada_id, c.bo_id]);
+    s
+}
+
+#[tokio::test]
+async fn a_group_is_made_of_the_owners_friends() {
+    let (pool, _node) = db().await;
+    let c = club(&pool).await;
+    let (_, body) = call(&pool, "GET", &format!("/groups/{}", c.group), Some(&c.bo)).await;
+    let g = json(&body);
+    assert_eq!(g["name"], "Tuesday");
+    assert_eq!(g["owner_id"], c.ada_id.to_string());
+    let members: Vec<&str> = g["members"].as_array().unwrap().iter().map(|m| m["display_name"].as_str().unwrap()).collect();
+    assert_eq!(members, ["Ada", "Bo"]);
+    // Cy is not Ada's Friend; Bo is already in.
+    assert_eq!(add_member(&pool, &c.ada, &c.group, c.cy_id).await.0, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(add_member(&pool, &c.ada, &c.group, c.bo_id).await.0, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(group_names(&pool, &c.bo).await, ["Tuesday"]);
+    assert!(group_names(&pool, &c.cy).await.is_empty());
+    assert_eq!(call(&pool, "GET", &format!("/groups/{}", c.group), Some(&c.cy)).await.0, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn group_names_are_checked() {
+    let (pool, _node) = db().await;
+    let (ada, _, _) = sign_up(&pool, "Ada").await;
+    for bad in ["  ", &"x".repeat(51)] {
+        assert_eq!(send(&pool, "POST", "/groups", &ada, serde_json::json!({ "name": bad })).await.0, StatusCode::UNPROCESSABLE_ENTITY);
+    }
+    new_group(&pool, &ada, &"x".repeat(50)).await;
+    let g = new_group(&pool, &ada, "  Friday ").await;
+    assert_eq!(send(&pool, "PATCH", &format!("/groups/{g}"), &ada, serde_json::json!({ "name": "" })).await.0, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(group_names(&pool, &ada).await.contains(&"Friday".to_owned()));
+}
+
+#[tokio::test]
+async fn only_the_owner_manages_a_group() {
+    let (pool, _node) = db().await;
+    let c = club(&pool).await;
+    let g = format!("/groups/{}", c.group);
+    assert_eq!(add_member(&pool, &c.bo, &c.group, c.cy_id).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(send(&pool, "PATCH", &g, &c.bo, serde_json::json!({ "name": "Mine" })).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(call(&pool, "DELETE", &g, Some(&c.bo)).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(call(&pool, "DELETE", &format!("{g}/members/{}", c.ada_id), Some(&c.bo)).await.0, StatusCode::FORBIDDEN);
+    // The owner cannot be removed, not even by themselves.
+    assert_eq!(call(&pool, "DELETE", &format!("{g}/members/{}", c.ada_id), Some(&c.ada)).await.0, StatusCode::UNPROCESSABLE_ENTITY);
+    let (status, body) = send(&pool, "PATCH", &g, &c.ada, serde_json::json!({ "name": "Wednesday" })).await;
+    assert_eq!((status, json(&body)["name"].clone()), (StatusCode::OK, "Wednesday".into()));
+    assert_eq!(call(&pool, "DELETE", &format!("{g}/members/{}", c.bo_id), Some(&c.ada)).await.0, StatusCode::NO_CONTENT);
+    assert!(group_names(&pool, &c.bo).await.is_empty());
+    assert_eq!(call(&pool, "DELETE", &g, Some(&c.ada)).await.0, StatusCode::NO_CONTENT);
+    assert!(group_names(&pool, &c.ada).await.is_empty());
+}
+
+#[tokio::test]
+async fn a_member_can_leave_and_unfriending_does_not_remove_them() {
+    let (pool, _node) = db().await;
+    let c = club(&pool).await;
+    call(&pool, "DELETE", &format!("/friends/{}", c.bo_id), Some(&c.ada)).await;
+    assert_eq!(group_names(&pool, &c.bo).await, ["Tuesday"]);
+    assert_eq!(call(&pool, "DELETE", &format!("/groups/{}/members/{}", c.group, c.bo_id), Some(&c.bo)).await.0, StatusCode::NO_CONTENT);
+    assert!(group_names(&pool, &c.bo).await.is_empty());
+}
+
+async fn session_ids(pool: &PgPool, t: &str, query: &str) -> Vec<String> {
+    let (status, body) = call(pool, "GET", &format!("/sessions{query}"), Some(t)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    json(&body).as_array().unwrap().iter().map(|s| s["id"].as_str().unwrap().to_owned()).collect()
+}
+
+async fn record(pool: &PgPool, t: &str, s: serde_json::Value) -> String {
+    let (status, body) = send(pool, "POST", "/sessions", t, s).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    json(&body)["id"].as_str().unwrap().to_owned()
+}
+
+#[tokio::test]
+async fn members_see_every_session_of_their_group() {
+    let (pool, _node) = db().await;
+    let c = club(&pool).await;
+    let shared = record(&pool, &c.bo, group_session(&c)).await;
+    let own = record(&pool, &c.ada, root_session()).await;
+    let (_, body) = call(&pool, "GET", &format!("/sessions/{shared}"), Some(&c.ada)).await;
+    let s = json(&body);
+    assert_eq!((s["group_name"].as_str(), s["recorded_by"].as_str(), s["can_delete"].as_bool()), (Some("Tuesday"), Some("Bo"), Some(true)));
+    assert_eq!(s["player_users"], serde_json::json!([c.ada_id, c.bo_id]));
+    assert_eq!(session_ids(&pool, &c.ada, "").await.len(), 2);
+    assert_eq!(session_ids(&pool, &c.ada, &format!("?group={}", c.group)).await, [shared.as_str()]);
+    assert_eq!(session_ids(&pool, &c.ada, "?group=none").await, [own.as_str()]);
+    assert_eq!(session_ids(&pool, &c.bo, "").await, [shared.as_str()]);
+    assert!(session_ids(&pool, &c.cy, "").await.is_empty());
+    // Joining later still shows the Group's history; leaving hides what others recorded.
+    let ada_shared = record(&pool, &c.ada, group_session(&c)).await;
+    call(&pool, "DELETE", &format!("/groups/{}/members/{}", c.group, c.bo_id), Some(&c.ada)).await;
+    assert_eq!(session_ids(&pool, &c.bo, "").await, [shared.as_str()]);
+    assert_eq!(call(&pool, "GET", &format!("/sessions/{ada_shared}"), Some(&c.bo)).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(add_member(&pool, &c.ada, &c.group, c.bo_id).await.0, StatusCode::CREATED);
+    assert_eq!(session_ids(&pool, &c.bo, "").await.len(), 2);
+}
+
+#[tokio::test]
+async fn group_sessions_are_checked() {
+    let (pool, _node) = db().await;
+    let c = club(&pool).await;
+    let bad = |f: &dyn Fn(&mut serde_json::Value)| {
+        let mut s = group_session(&c);
+        f(&mut s);
+        s
+    };
+    // Cy is not in the Group, so can neither record for it nor be linked.
+    assert_eq!(send(&pool, "POST", "/sessions", &c.cy, group_session(&c)).await.0, StatusCode::UNPROCESSABLE_ENTITY);
+    for s in [
+        bad(&|s| s["player_users"] = serde_json::json!([c.ada_id, c.cy_id])),
+        bad(&|s| s["player_users"] = serde_json::json!([c.ada_id, c.ada_id])),
+        bad(&|s| s["player_users"] = serde_json::json!([c.ada_id])),
+        bad(&|s| s["group_id"] = serde_json::Value::Null),
+    ] {
+        let (status, body) = send(&pool, "POST", "/sessions", &c.ada, s).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    }
+    // A typed-in guest needs no link.
+    record(&pool, &c.ada, bad(&|s| s["player_users"] = serde_json::json!([c.ada_id, null]))).await;
+}
+
+#[tokio::test]
+async fn the_group_owner_can_delete_any_group_session() {
+    let (pool, _node) = db().await;
+    let c = club(&pool).await;
+    let by_ada = record(&pool, &c.ada, group_session(&c)).await;
+    let by_bo = record(&pool, &c.bo, group_session(&c)).await;
+    assert_eq!(call(&pool, "DELETE", &format!("/sessions/{by_ada}"), Some(&c.bo)).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(call(&pool, "DELETE", &format!("/sessions/{by_bo}"), Some(&c.ada)).await.0, StatusCode::NO_CONTENT);
+}
+
+#[tokio::test]
+async fn deleting_a_group_keeps_its_sessions_for_their_recorders() {
+    let (pool, _node) = db().await;
+    let c = club(&pool).await;
+    let by_bo = record(&pool, &c.bo, group_session(&c)).await;
+    call(&pool, "DELETE", &format!("/groups/{}", c.group), Some(&c.ada)).await;
+    assert!(session_ids(&pool, &c.ada, "").await.is_empty());
+    let (_, body) = call(&pool, "GET", &format!("/sessions/{by_bo}"), Some(&c.bo)).await;
+    assert_eq!(json(&body)["group_name"], serde_json::Value::Null);
+}
+
+#[tokio::test]
+async fn a_rename_reaches_every_linked_session() {
+    let (pool, _node) = db().await;
+    let c = club(&pool).await;
+    let id = record(&pool, &c.ada, group_session(&c)).await;
+    send(&pool, "PATCH", "/me", &c.bo, serde_json::json!({ "display_name": "Bob" })).await;
+    let (_, body) = call(&pool, "GET", &format!("/sessions/{id}"), Some(&c.ada)).await;
+    let s = json(&body);
+    assert_eq!(s["players"], serde_json::json!(["Ada", "Bob"]));
+    assert!(s["result"]["players"]["Bob"].is_object(), "{s}");
+    // A name another Player has already gets a suffix in that Session only.
+    send(&pool, "PATCH", "/me", &c.bo, serde_json::json!({ "display_name": "Ada" })).await;
+    let (_, body) = call(&pool, "GET", &format!("/sessions/{id}"), Some(&c.ada)).await;
+    assert_eq!(json(&body)["players"], serde_json::json!(["Ada", "Ada (2)"]));
+}
+
+#[tokio::test]
+async fn a_rename_follows_coalition_partners() {
+    let (pool, _node) = db().await;
+    let c = club(&pool).await;
+    let mut s = group_session(&c);
+    s["result"]["players"] = serde_json::json!({
+        "Ada": { "faction": "marquise_de_cat", "score": 30, "winner": true },
+        "Bo": { "faction": "vagabond", "score": 12, "winner": true, "partner": "Ada" } });
+    let id = record(&pool, &c.ada, s).await;
+    send(&pool, "PATCH", "/me", &c.ada, serde_json::json!({ "display_name": "Adele" })).await;
+    let (_, body) = call(&pool, "GET", &format!("/sessions/{id}"), Some(&c.bo)).await;
+    assert_eq!(json(&body)["result"]["players"]["Bo"]["partner"], "Adele");
+}
+
+#[tokio::test]
+async fn purging_a_member_keeps_their_group_sessions_under_a_generic_name() {
+    let (pool, _node) = db().await;
+    let c = club(&pool).await;
+    let shared = record(&pool, &c.bo, group_session(&c)).await;
+    record(&pool, &c.bo, root_session()).await;
+    let bos_group = new_group(&pool, &c.bo, "Bo's").await;
+    let mut in_bos = root_session();
+    in_bos["group_id"] = bos_group.into();
+    in_bos["player_users"] = serde_json::json!([null, c.bo_id]);
+    record(&pool, &c.bo, in_bos).await;
+    sqlx::query("UPDATE users SET deletion_requested_at = now() - interval '40 days' WHERE id = $1").bind(c.bo_id).execute(&pool).await.unwrap();
+    let admin = axum::Router::new().route("/admin/users/{id}", axum::routing::delete(|| async { StatusCode::OK }));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, admin).await.unwrap() });
+    assert_eq!(purge_expired(&pool, &state(pool.clone(), &url).auth).await.unwrap(), 1);
+    assert_eq!(session_ids(&pool, &c.ada, "").await, [shared.as_str()]);
+    let (_, body) = call(&pool, "GET", &format!("/sessions/{shared}"), Some(&c.ada)).await;
+    let s = json(&body);
+    assert_eq!(s["players"], serde_json::json!(["Ada", "Deleted player"]));
+    assert_eq!(s["player_users"], serde_json::json!([c.ada_id, null]));
+    assert_eq!((s["recorded_by"].clone(), s["can_delete"].clone()), (serde_json::Value::Null, true.into()));
+    let left: i64 = sqlx::query_scalar("SELECT count(*) FROM sessions").fetch_one(&pool).await.unwrap();
+    assert_eq!(left, 1);
+}
+
+#[tokio::test]
+async fn ws_tells_members_about_group_changes_and_sessions() {
+    let (pool, _node) = db().await;
+    let addr = serve(&pool).await;
+    let c = club(&pool).await;
+    let (mut wa, mut wb) = (listen_as(&addr, &c.ada).await, listen_as(&addr, &c.bo).await);
+    record(&pool, &c.bo, group_session(&c)).await;
+    assert_eq!(next_text(&mut wa, 3).await, r#"{"type":"sessions"}"#);
+    assert_eq!(next_text(&mut wb, 3).await, r#"{"type":"sessions"}"#);
+    send(&pool, "PATCH", &format!("/groups/{}", c.group), &c.ada, serde_json::json!({ "name": "Wed" })).await;
+    assert_eq!(next_text(&mut wb, 3).await, r#"{"type":"groups"}"#);
+    assert_eq!(next_text(&mut wb, 3).await, r#"{"type":"sessions"}"#);
+}

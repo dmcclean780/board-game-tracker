@@ -1,9 +1,9 @@
 import { useEffect } from "react";
 
 /** What the server can say changed. The message carries no data; the screen refetches. */
-export type LiveType = "friends" | "me";
+export type LiveType = "friends" | "me" | "groups" | "sessions";
 
-const listeners: Record<LiveType, Set<() => void>> = { friends: new Set(), me: new Set() };
+const listeners: Record<LiveType, Set<() => void>> = { friends: new Set(), me: new Set(), groups: new Set(), sessions: new Set() };
 const fire = (types: LiveType[]) => types.forEach((t) => listeners[t].forEach((cb) => cb()));
 
 /** Calls `cb` whenever the server says `type` changed, and again each time the socket (re)connects. Keep `cb` stable (useCallback). */

@@ -28,6 +28,8 @@ All routes need a valid bearer token ([AUTH-14](authentication.md)); otherwise `
   Tests: integration `purge_removes_only_users_past_grace_period` (cut-off); schedule: none
 - **ACC-9** The provider answering "not found" counts as already deleted. Any other provider failure keeps the row, logs it, and retries on the next run.
   Tests: integration `purge_removes_only_users_past_grace_period` (provider unreachable); "not found": none
+- **ACC-13** Before the row is deleted, the purge renames the User "Deleted player" in every Session they are linked in, in the same transaction; deleting the row then ends their memberships and Groups and keeps their Group Sessions ([GRP-13](groups.md)). Changing a display name (`PATCH /me`) rewrites linked Sessions too ([GRP-12](groups.md)).
+  Tests: integration `purging_a_member_keeps_their_group_sessions_under_a_generic_name`, `a_rename_reaches_every_linked_session`
 - **ACC-10** Users who are active or still inside the 30 days are never purged.
   Tests: integration `purge_removes_only_users_past_grace_period`
 - **ACC-11** `PATCH /me` with `{ "display_name": "<name>" }` stores the trimmed name and returns `200` with the updated `Me`. A blank name returns `422`; a User with no row yet returns `404`. Later `GET /me` calls keep the new name (ACC-2).
@@ -49,7 +51,7 @@ Table `users(id, email, display_name, created_at, deletion_requested_at, friend_
 
 ## Not yet
 
-Linking a User to a Player; immediate hard delete; a way to trigger the purge manually.
+Immediate hard delete; a way to trigger the purge manually.
 
 ## Code
 

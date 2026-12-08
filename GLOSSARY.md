@@ -24,11 +24,18 @@ A User's short random code that others enter to become their Friend. The User ca
 A title whose results the app knows how to record, such as Root.
 
 **Session**:
-One sitting of a Game on a play date, recorded by one User, who alone can see it.
+One sitting of a Game on a play date, recorded by one User. The recorder sees it, and so does every current member of its Group, if it has one.
 _Avoid_: match, play
 
 **Player**:
-A name on a Session, typed in by the User who records it. Not linked to a User yet.
+A name on a Session. In a Group's Session a Player can be linked to a member, whose name then follows their display name; otherwise it is a name typed in by the recorder.
+
+**Group**:
+A set of Users gathered by its owner from the owner's Friends. Every current member sees the Group's Sessions.
+_Avoid_: team, club
+
+**Group owner**:
+The User who created a Group. Only they add or remove members, rename or delete it, and they are always a member.
 
 **Result**:
 What a Session records about how it ended. Its format belongs to the Game: Root records each Player's faction and score and who won, while a cooperative Game would record one shared outcome.
