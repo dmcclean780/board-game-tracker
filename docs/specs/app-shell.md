@@ -29,11 +29,11 @@ Decide which screen a visitor sees from their sign-in state, and give signed-in 
 
 - **SHELL-11** A signed-in User without a scheduled deletion who opens `/` is sent to `/results`.
   Tests: e2e `sign up, verify email, sign out and sign back in` (lands on Results after sign-in)
-- **SHELL-12** Every signed-in screen has a header bar. Its top left shows the screen's title: Results, Friends, Groups, Settings, "Record session", "Group" (a Group page) or "Session".
+- **SHELL-12** Every signed-in screen has a header bar. Its top left shows the screen's title: Results, Friends, Groups, Stats, Settings, "Record session", "Group" (a Group page) or "Session".
   Tests: e2e `sign up, verify email, sign out and sign back in`
 - **SHELL-13** The header's top right shows the User's display name. Pressing it opens a menu with "Account" (goes to `/settings/account`) and "Sign out".
   Tests: jest `the user menu offers Account and Sign out`; e2e `sign up, verify email, sign out and sign back in` (sign out)
-- **SHELL-14** The four sections (`/friends`, `/results`, `/groups`, `/settings` and its sub pages) have a footer bar with one button each: an icon and a label. The current section is highlighted and marked selected.
+- **SHELL-14** The five sections (`/friends`, `/results`, `/groups`, `/stats`, `/settings` and its sub pages) have a footer bar with one button each: an icon and a label. The current section is highlighted and marked selected.
   Tests: jest `the footer marks the current section`; e2e `change the display name on the account screen` (footer to Settings)
 - **SHELL-15** "Record session" and the Session detail screen show the header with a back arrow instead of the footer. The arrow goes back, or to `/results` when there is nothing to go back to.
   Tests: none
@@ -41,6 +41,8 @@ Decide which screen a visitor sees from their sign-in state, and give signed-in 
   Tests: none
 - **SHELL-23** The Groups section is described in [groups.md](groups.md) and a Group page (`/groups/{id}`) belongs to it, so it keeps the footer. The Friends section is described in [friends.md](friends.md); it replaced the former Games placeholder.
   Tests: jest `Groups.test.tsx`; the footer on a Group page: none
+- **SHELL-24** The Stats section (`/stats`) is described in [stats.md](stats.md).
+  Tests: jest `Stats.test.tsx`; e2e `a player's stats count the sessions they are linked in`
 - **SHELL-17** The Results screen lists Sessions ([SES-9](sessions.md)) and has a round "+" button in the lower right (named "Record session") that opens the Session form.
   Tests: jest `shows the empty state`; e2e `record a Root session, view it and delete it`
 - **SHELL-18** Settings has an internal header of tabs, Account and Appearance. Each tab is its own screen (`/settings/account`, `/settings/appearance`), the current one is marked selected, and `/settings` opens Account.

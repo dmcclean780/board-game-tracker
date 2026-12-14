@@ -1,5 +1,5 @@
 //! Stats: what a User's or a Group's Sessions add up to. Game-specific stats come from each Game's `form`,
-//! so no Game needs stats code. See docs/specs/stats.md and docs/adr/0022-stats-from-the-form.md.
+//! so no Game needs stats code. See docs/specs/stats.md and docs/adr/0022-stats-from-the-form-and-self-linking.md.
 use crate::auth::{AppState, AuthUser};
 use crate::friends::Friend;
 use crate::groups;

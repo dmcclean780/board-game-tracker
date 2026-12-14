@@ -145,6 +145,31 @@ test("record a Root session, view it and delete it", async ({ page }) => {
   await expect(page.getByText("No sessions yet.")).toBeVisible();
 });
 
+test("a player's stats count the sessions they are linked in", async ({ page }) => {
+  await signUpAndVerify(page, uniqueEmail());
+  await page.getByRole("link", { name: "Stats" }).click();
+  await expect(page.getByText(/No sessions to count yet/)).toBeVisible();
+  await page.getByRole("link", { name: "Results" }).click();
+  await page.getByRole("button", { name: "Record session" }).click();
+  await page.getByLabel("Game", { exact: true }).selectOption("root");
+  await next(page);
+  await next(page);
+  // With no Group the User can still be one of the Players.
+  await page.getByLabel("Player 1", { exact: true }).selectOption({ label: "Ada" });
+  await page.getByLabel("Player 1 score").fill("30");
+  await page.getByLabel("Player 1 won").click();
+  await page.getByLabel("Player 2 name").fill("Bo");
+  await page.getByLabel("Player 2 faction").selectOption("vagabond");
+  await next(page);
+  await page.getByRole("button", { name: "Save session" }).click();
+  await expect(page.getByRole("link", { name: /Root, .*, won by Ada/ })).toBeVisible();
+  await page.getByRole("link", { name: "Stats" }).click();
+  await expect(page.getByText("Sessions played: 1")).toBeVisible();
+  await expect(page.getByText("Wins: 1 (100%)")).toBeVisible();
+  await expect(page.getByLabel("Marquise de Cat: 1 played · 1 won (100%)")).toBeVisible();
+  await expect(page.getByText("Score: average 30, best 30")).toBeVisible();
+});
+
 test("a Vagabond coalition wins with its partner", async ({ page }) => {
   await signUpAndVerify(page, uniqueEmail());
   await page.getByRole("button", { name: "Record session" }).click();

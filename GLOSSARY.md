@@ -28,7 +28,11 @@ One sitting of a Game on a play date, recorded by one User. The recorder sees it
 _Avoid_: match, play
 
 **Player**:
-A name on a Session. In a Group's Session a Player can be linked to a member, whose name then follows their display name; otherwise it is a name typed in by the recorder.
+A name on a Session. In a Group's Session a Player can be linked to a member, and in any Session to the recorder; a linked Player's name follows the User's display name and counts in their Stats. Otherwise it is a name typed in by the recorder.
+
+**Stats**:
+What a set of Sessions adds up to: Sessions, wins and time, per Game and per month, and each Game's own fields. A User's Stats count only the Players linked to them.
+_Avoid_: statistics, analytics
 
 **Group**:
 A set of Users gathered by its owner from the owner's Friends. Every current member sees the Group's Sessions.
