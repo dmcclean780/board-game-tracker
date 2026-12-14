@@ -2,6 +2,7 @@ import { router, useFocusEffect, useLocalSearchParams } from "expo-router";
 import { Fragment, useCallback, useState } from "react";
 import { api, useAuth } from "../../../auth";
 import { SessionCards } from "../../../components/sessions";
+import { GroupStats, GroupStatsView } from "../../../components/stats";
 import { Button, Field, Heading, Message, Screen, Select, Text } from "../../../components/ui";
 import type { Member, Session } from "../../../games";
 import { useLive } from "../../../live";
@@ -16,6 +17,7 @@ function useGroupPage(id: string, token: string, me: string | undefined) {
   const [group, setGroup] = useState<Group | null>(null);
   const [friends, setFriends] = useState<Member[]>([]);
   const [sessions, setSessions] = useState<Session[] | null>(null);
+  const [stats, setStats] = useState<GroupStats | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<Confirm>(null);
 
@@ -32,12 +34,14 @@ function useGroupPage(id: string, token: string, me: string | undefined) {
     if (f.ok) setFriends(await f.json());
   }, [id, token, me]);
   const loadSessions = useCallback(async () => {
-    const res = await api(`/sessions?group=${id}`, token);
+    const [res, st] = await Promise.all([api(`/sessions?group=${id}`, token), api(`/groups/${id}/stats`, token)]);
     if (res.ok) setSessions(await res.json());
+    if (st.ok) setStats(await st.json());
   }, [id, token]);
   useFocusEffect(useCallback(() => void load(), [load]));
   useFocusEffect(useCallback(() => void loadSessions(), [loadSessions]));
-  useLive("groups", load);
+  // Membership changes also change who has stats.
+  useLive("groups", useCallback(() => void Promise.all([load(), loadSessions()]), [load, loadSessions]));
   useLive("friends", load);
   useLive("sessions", loadSessions);
   // A 422 shows the server's reason.
@@ -48,7 +52,7 @@ function useGroupPage(id: string, token: string, me: string | undefined) {
     setError(res.status === 422 ? await res.text() : failed);
     return false;
   };
-  return { group, friends, sessions, error, load, change, ask: { confirm, setConfirm } };
+  return { group, friends, sessions, stats, error, load, change, ask: { confirm, setConfirm } };
 }
 
 /** One Group: its members, what the owner can change, and its results. */
@@ -56,7 +60,7 @@ export default function GroupDetail() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const { session, me } = useAuth();
   const token = session!.access_token;
-  const { group, friends, sessions, error, load, change, ask } = useGroupPage(id, token, me?.id);
+  const { group, friends, sessions, stats, error, load, change, ask } = useGroupPage(id, token, me?.id);
 
   if (!group) return <Screen><Message error text={error} /></Screen>;
   const owner = group.owner_id === me?.id;
@@ -66,10 +70,25 @@ export default function GroupDetail() {
       <Message error text={error} />
       <Members group={group} owner={owner} change={change} reload={load} {...ask} />
       {owner ? <OwnerControls group={group} friends={friends} change={change} reload={load} {...ask} /> : <Leave group={group} me={me!.id} change={change} {...ask} />}
+      <Results sessions={sessions} stats={stats} />
+    </Screen>
+  );
+}
+
+/** The Group's Sessions, then their stats once there are any. */
+function Results({ sessions, stats }: { sessions: Session[] | null; stats: GroupStats | null }) {
+  return (
+    <>
       <Heading text="Results" />
       {sessions?.length === 0 && <Message text="No sessions in this group yet." />}
       {sessions && <SessionCards sessions={sessions} />}
-    </Screen>
+      {stats && stats.all.sessions > 0 && (
+        <>
+          <Heading text="Stats" />
+          <GroupStatsView stats={stats} />
+        </>
+      )}
+    </>
   );
 }
 

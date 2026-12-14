@@ -73,11 +73,16 @@ test("the owner adds a friend, removes a member, renames and deletes", async () 
   expect(screen.queryByText("Remove Ada")).toBeNull();
 });
 
-test("a member sees the group and its results, and can leave but not manage it", async () => {
+const oneRoot = { sessions: 1, wins: 1, minutes: 0, last_played: "2026-11-20", games: [{ id: "root", name: "Root", sessions: 1, wins: 1, fields: [] }], months: [{ month: "2026-11", sessions: 1 }] };
+const tuesdayStats = { all: oneRoot, members: [{ ...ada, stats: oneRoot }, { ...bo, stats: { ...oneRoot, wins: 0 } }] };
+
+test("a member sees the group, its results and its stats, and can leave but not manage it", async () => {
   as("u2");
-  serve({ "/groups/g1": tuesday, "/friends": [], "/sessions?group=g1": [{ id: "s1", played_on: "2026-11-20", game_name: "Root", winners: ["Ada"], group_name: "Tuesday", recorder_id: "u1", recorded_by: "Ada" }] });
+  serve({ "/groups/g1": tuesday, "/friends": [], "/sessions?group=g1": [{ id: "s1", played_on: "2026-11-20", game_name: "Root", winners: ["Ada"], group_name: "Tuesday", recorder_id: "u1", recorded_by: "Ada" }], "/groups/g1/stats": tuesdayStats });
   await render(<GroupDetail />);
   expect(await screen.findByLabelText("Root, 2026-11-20, won by Ada")).toBeTruthy();
+  expect(screen.getByText("Stats")).toBeTruthy();
+  expect(screen.getByLabelText("Ada: 1 played · 1 won (100%)")).toBeTruthy();
   expect(screen.queryByText("Delete group")).toBeNull();
   expect(screen.queryByLabelText("Add a friend")).toBeNull();
   expect(screen.queryByText("Remove Ada")).toBeNull();
@@ -88,12 +93,16 @@ test("a member sees the group and its results, and can leave but not manage it",
 });
 
 test("live changes reload the group", async () => {
-  serve({ "/groups/g1": tuesday, "/friends": [], "/sessions?group=g1": [] });
+  const noStats = { all: { ...oneRoot, sessions: 0 }, members: [] };
+  serve({ "/groups/g1": tuesday, "/friends": [], "/sessions?group=g1": [], "/groups/g1/stats": noStats });
   await render(<GroupDetail />);
   await screen.findByText("Bo");
+  // No stats until the Group has played.
+  expect(screen.queryByText("Stats")).toBeNull();
   serve({ "/groups/g1": { ...tuesday, name: "Renamed" }, "/friends": [], "/sessions?group=g1": [] });
   await act(async () => mockLive.groups());
   expect(await screen.findByText("Renamed")).toBeTruthy();
+  expect(calls().filter((c) => c === "GET /groups/g1/stats")).toHaveLength(2);
 });
 
 test("the server's reason for a refused change is shown, and a group that is gone sends you back", async () => {
