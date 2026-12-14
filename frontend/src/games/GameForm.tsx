@@ -24,7 +24,7 @@ type FormDef = { min_players: number; max_players: number; default_players: numb
 type Data = Record<string, Entry[]> & { form: FormDef };
 type Row = Record<string, any>;
 type Value = { players: string[]; player_users: (string | null)[]; result: unknown } | null;
-/** `members`: the chosen Group's; each player is then one of them or a typed-in name. */
+/** `members`: the chosen Group's, or just the User with no Group; each player is then one of them or a typed-in name. */
 type Props = { gameId: string; onChange: (v: Value) => void; step?: GameStep; members?: Member[] };
 
 // The data arrives from the server, so the form waits for it; once loaded it stays mounted so nothing typed is lost.

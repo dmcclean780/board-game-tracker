@@ -24,8 +24,8 @@ All routes need a valid bearer token ([AUTH-14](authentication.md)); otherwise `
   Tests: integration `only_the_owner_manages_a_group`, `a_member_can_leave_and_unfriending_does_not_remove_them`
 - **GRP-7** Membership does not depend on friendship after it starts: a member who stops being the owner's Friend stays in the Group.
   Tests: integration `a_member_can_leave_and_unfriending_does_not_remove_them`
-- **GRP-8** Any member can record a Session for the Group ([SES-2](sessions.md)); each Player is then either a member, linked by `player_users`, or a typed-in name. Linked members must be distinct members of that Group, and only a Group's Session can link Players; otherwise `422`.
-  Tests: integration `group_sessions_are_checked`; unit `links_need_a_group_and_distinct_members_in_it`
+- **GRP-8** Any member can record a Session for the Group ([SES-2](sessions.md)); each Player is then either a member, linked by `player_users`, or a typed-in name. Linked members must be distinct members of that Group; a Session in no Group can link only its recorder ([SES-38](sessions.md)); otherwise `422`.
+  Tests: integration `group_sessions_are_checked`, `without_a_group_the_recorder_can_link_only_themself`; unit `a_groups_links_are_distinct_members_in_it`, `without_a_group_only_the_recorder_can_be_linked`
 - **GRP-9** Every current member sees all of the Group's Sessions, including those recorded before they joined. A User who leaves or is removed stops seeing the Group's Sessions, except the ones they recorded.
   Tests: integration `members_see_every_session_of_their_group`
 - **GRP-10** The Group's owner can delete any of its Sessions; other members can delete only those they recorded.

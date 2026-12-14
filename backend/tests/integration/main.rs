@@ -739,6 +739,21 @@ async fn group_sessions_are_checked() {
 }
 
 #[tokio::test]
+async fn without_a_group_the_recorder_can_link_only_themself() {
+    let (pool, _node) = db().await;
+    let c = club(&pool).await;
+    let mut s = root_session();
+    s["player_users"] = serde_json::json!([null, c.bo_id]);
+    assert_eq!(send(&pool, "POST", "/sessions", &c.ada, s.clone()).await.0, StatusCode::UNPROCESSABLE_ENTITY);
+    s["player_users"] = serde_json::json!([c.ada_id, null]);
+    let id = record(&pool, &c.ada, s).await;
+    // Linked, so a rename reaches it like any Group Session.
+    send(&pool, "PATCH", "/me", &c.ada, serde_json::json!({ "display_name": "Adele" })).await;
+    let (_, body) = call(&pool, "GET", &format!("/sessions/{id}"), Some(&c.ada)).await;
+    assert_eq!(json(&body)["players"], serde_json::json!(["Adele", "Bo"]));
+}
+
+#[tokio::test]
 async fn the_group_owner_can_delete_any_group_session() {
     let (pool, _node) = db().await;
     let c = club(&pool).await;

@@ -237,8 +237,8 @@ async fn links_for(db: &PgPool, recorder: Uuid, n: &NewSession) -> Result<Vec<Op
     check_links(recorder, n.players.len(), n.player_users.clone(), members.as_ref()).map_err(|m| (StatusCode::UNPROCESSABLE_ENTITY, m))
 }
 
-/// The links to store, one per Player: only a Group's Sessions link Players, only to distinct members,
-/// and only a member records for a Group. `members` is the Group's, when there is one.
+/// The links to store, one per Player: a Group's Session links distinct members, and only a member records for it;
+/// a Session in no Group can link only the recorder. `members` is the Group's, when there is one.
 fn check_links(recorder: Uuid, players: usize, links: Option<Vec<Option<Uuid>>>, members: Option<&HashSet<Uuid>>) -> Result<Vec<Option<Uuid>>, String> {
     let links = links.unwrap_or_else(|| vec![None; players]);
     if links.len() != players {
@@ -249,7 +249,7 @@ fn check_links(recorder: Uuid, players: usize, links: Option<Vec<Option<Uuid>>>,
         return Err("each member can play only once".into());
     }
     match members {
-        None if !linked.is_empty() => Err("only a group's session can link players to members".into()),
+        None if linked.iter().any(|l| *l != recorder) => Err("without a group you can link only yourself".into()),
         Some(m) if !m.contains(&recorder) => Err("you are not in that group".into()),
         Some(m) if linked.iter().any(|l| !m.contains(l)) => Err("every linked player must be in the group".into()),
         _ => Ok(links),
@@ -314,7 +314,7 @@ mod tests {
     }
 
     #[test]
-    fn links_need_a_group_and_distinct_members_in_it() {
+    fn a_groups_links_are_distinct_members_in_it() {
         let (me, bo, cy) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
         let group: HashSet<Uuid> = [me, bo].into();
         assert_eq!(check_links(me, 2, None, None).unwrap(), [None, None]);
@@ -324,5 +324,13 @@ mod tests {
         assert!(check_links(me, 2, Some(vec![Some(bo), None]), None).is_err());
         assert!(check_links(me, 2, Some(vec![Some(cy), None]), Some(&group)).is_err());
         assert!(check_links(cy, 2, None, Some(&group)).is_err());
+    }
+
+    #[test]
+    fn without_a_group_only_the_recorder_can_be_linked() {
+        let (me, bo) = (Uuid::new_v4(), Uuid::new_v4());
+        assert_eq!(check_links(me, 2, Some(vec![None, Some(me)]), None).unwrap(), [None, Some(me)]);
+        assert!(check_links(me, 2, Some(vec![Some(bo), None]), None).is_err());
+        assert!(check_links(me, 2, Some(vec![Some(me), Some(bo)]), None).is_err());
     }
 }

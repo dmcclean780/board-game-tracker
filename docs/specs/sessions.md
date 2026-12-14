@@ -73,8 +73,10 @@ All routes need a valid bearer token ([AUTH-14](authentication.md)); otherwise `
   Tests: jest `GameForm.test.tsx` `reports nothing and shows the server's reason while the server says no`; e2e `the form explains what is wrong and blocks going on until it is fixed`
 - **SES-34** A Session's recorded line reads "<group name> · Recorded by <who>", without the group part for a Session in no Group. <who> is "you" for the signed-in User, "deleted player" once the recorder's account is gone, and otherwise the recorder's display name.
   Tests: jest `Results.test.tsx` `cards show the group and who recorded the session`; `SessionDetail.test.tsx` `shows the group and recorder, and offers delete only to the recorder or group owner`
-- **SES-35** With a Group chosen, each Player on the Players screen starts with a "Player n" dropdown: "Someone else (type a name)", then the Group's members. A member already chosen for another Player shows "<name> (playing)" and cannot be picked. Picking a member hides the name box, uses the member's display name and sends their id in `player_users`; "Someone else" shows the name box. Without a Group every entry in `player_users` is `null`.
+- **SES-35** With a Group chosen, each Player on the Players screen starts with a "Player n" dropdown: "Someone else (type a name)", then the Group's members. A member already chosen for another Player shows "<name> (playing)" and cannot be picked. Picking a member hides the name box, uses the member's display name and sends their id in `player_users`; "Someone else" shows the name box. Without a Group the dropdown offers only the User (SES-38).
   Tests: jest `GameForm.test.tsx` `with group members each player is picked from the group or typed in, and picked members are linked`, `without a group nobody is linked`
+- **SES-38** A Session in no Group can link one Player to its recorder: the Players screen's "Player n" dropdown offers "Someone else (type a name)" then the User, and `POST /sessions` rejects any other link with `422`. A linked Player counts in the User's stats ([STAT-1](stats.md)) and is renamed with the User ([GRP-12](groups.md)).
+  Tests: integration `without_a_group_the_recorder_can_link_only_themself`; unit `without_a_group_only_the_recorder_can_be_linked`; e2e `a player's stats count the sessions they are linked in`
 - **SES-36** When the User is in any Group, the Results screen has a "Show" dropdown: "All sessions", each Group, then "No group". It lists the matching Sessions (SES-6) and refetches on `sessions` and on `groups` messages ([live updates](live-updates.md)).
   Tests: jest `Results.test.tsx` `the filter asks for one group's sessions, or those in no group, and live changes refetch`
 - **SES-37** `GET /sessions`, `GET /sessions/{id}` and `POST /sessions` also return `player_users`, `group_id`, `group_name`, `recorder_id` and `recorded_by` (both `null` once the recorder's account is gone), and `can_delete` (SES-7).
@@ -98,7 +100,7 @@ Table `sessions(id, owner_id, game, played_on, notes, duration_minutes, players,
 
 ## Not yet
 
-Editing a Session, including moving it into or out of a Group; linking Players outside a Group; other Games (Arcs is the base game and Leaders & Lore pack only, not The Blighted Reach, and does not model Arcs' tie-breaks; Old King's Crown does not model its tie-breaks or any setup choices); recording a Session before the first `GET /me` (currently `500`); native apps.
+Editing a Session, including moving it into or out of a Group; linking anyone but the recorder outside a Group; linking the recorder in Sessions recorded before SES-38; other Games (Arcs is the base game and Leaders & Lore pack only, not The Blighted Reach, and does not model Arcs' tie-breaks; Old King's Crown does not model its tie-breaks or any setup choices); recording a Session before the first `GET /me` (currently `500`); native apps.
 
 ## Code
 
