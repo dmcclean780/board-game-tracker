@@ -844,3 +844,41 @@ async fn ws_tells_members_about_group_changes_and_sessions() {
     assert_eq!(next_text(&mut wb, 3).await, r#"{"type":"groups"}"#);
     assert_eq!(next_text(&mut wb, 3).await, r#"{"type":"sessions"}"#);
 }
+
+#[tokio::test]
+async fn my_stats_count_the_sessions_i_am_linked_in() {
+    let (pool, _node) = db().await;
+    let c = club(&pool).await;
+    record(&pool, &c.bo, group_session(&c)).await;
+    let mut solo = root_session();
+    solo["player_users"] = serde_json::json!([null, c.ada_id]);
+    record(&pool, &c.ada, solo).await;
+    record(&pool, &c.ada, root_session()).await;
+    let (status, body) = call(&pool, "GET", "/stats", Some(&c.ada)).await;
+    assert_eq!(status, StatusCode::OK);
+    let s = json(&body);
+    // Ada won the Group Session as Player 1 and lost her solo one as Player 2; the unlinked one does not count.
+    assert_eq!((s["sessions"].as_u64(), s["wins"].as_u64()), (Some(2), Some(1)), "{s}");
+    assert_eq!(s["games"][0]["fields"][0]["options"].as_array().unwrap().len(), 2, "{s}");
+    let (_, body) = call(&pool, "GET", "/stats", Some(&c.cy)).await;
+    assert_eq!(json(&body)["sessions"], 0);
+}
+
+#[tokio::test]
+async fn group_stats_are_for_members_only() {
+    let (pool, _node) = db().await;
+    let c = club(&pool).await;
+    let mut with_guest = group_session(&c);
+    with_guest["player_users"] = serde_json::json!([c.ada_id, null]);
+    record(&pool, &c.ada, group_session(&c)).await;
+    record(&pool, &c.ada, with_guest).await;
+    let path = format!("/groups/{}/stats", c.group);
+    assert_eq!(call(&pool, "GET", &path, Some(&c.cy)).await.0, StatusCode::NOT_FOUND);
+    let (status, body) = call(&pool, "GET", &path, Some(&c.bo)).await;
+    assert_eq!(status, StatusCode::OK);
+    let g = json(&body);
+    assert_eq!(g["all"]["sessions"], 2);
+    let members: Vec<(&str, u64, u64)> =
+        g["members"].as_array().unwrap().iter().map(|m| (m["display_name"].as_str().unwrap(), m["stats"]["sessions"].as_u64().unwrap(), m["stats"]["wins"].as_u64().unwrap())).collect();
+    assert_eq!(members, [("Ada", 2, 2), ("Bo", 1, 0)]);
+}
