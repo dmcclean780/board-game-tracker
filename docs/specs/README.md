@@ -9,6 +9,7 @@ One file per feature area describing what the system **does today**: behaviour, 
 | [sessions.md](sessions.md) | Recording, listing, viewing and deleting Game Sessions and their Results (Root, Arcs) |
 | [friends.md](friends.md) | Friend codes, adding and removing Friends, the Friends screen |
 | [groups.md](groups.md) | Groups of Friends, shared Group Sessions, linked Players, renames and purges |
+| [stats.md](stats.md) | A User's and a Group's stats: totals, per Game, per month, and each Game's own fields |
 | [live-updates.md](live-updates.md) | `/ws`: pushing "something changed" signals to open tabs, and the app's reconnecting socket |
 | [app-shell.md](app-shell.md) | Screen routing, auth gate, header, footer, sections |
 | [platform.md](platform.md) | `/health`, OpenAPI, CORS, configuration |

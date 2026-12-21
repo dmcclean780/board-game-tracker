@@ -8,6 +8,7 @@ pub mod friends;
 pub mod groups;
 pub mod live;
 pub mod sessions;
+pub mod stats;
 pub mod users;
 
 pub use auth::{AppState, Auth};
@@ -18,7 +19,7 @@ pub struct Health {
 }
 
 #[derive(OpenApi)]
-#[openapi(paths(health, users::me, users::delete_me, users::update_me, users::restore_me, users::new_friend_code, friends::list_friends, friends::add_friend, friends::remove_friend, groups::list_groups, groups::get_group, groups::create_group, groups::rename_group, groups::delete_group, groups::add_member, groups::remove_member, sessions::list_games, sessions::get_game, sessions::check_game, sessions::create_session, sessions::list_sessions, sessions::get_session, sessions::delete_session), components(schemas(Health, users::Me, users::UpdateMe, friends::Friend, friends::AddFriend, groups::Group, groups::GroupName, groups::AddMember, sessions::GameInfo, sessions::Session, sessions::NewSession, sessions::CheckSession)))]
+#[openapi(paths(health, users::me, users::delete_me, users::update_me, users::restore_me, users::new_friend_code, friends::list_friends, friends::add_friend, friends::remove_friend, groups::list_groups, groups::get_group, groups::create_group, groups::rename_group, groups::delete_group, groups::add_member, groups::remove_member, sessions::list_games, sessions::get_game, sessions::check_game, sessions::create_session, sessions::list_sessions, sessions::get_session, sessions::delete_session, stats::my_stats, stats::group_stats), components(schemas(Health, users::Me, users::UpdateMe, friends::Friend, friends::AddFriend, groups::Group, groups::GroupName, groups::AddMember, sessions::GameInfo, sessions::Session, sessions::NewSession, sessions::CheckSession, stats::Stats, stats::GroupStats, stats::MemberStats, stats::GameStats, stats::FieldStats, stats::OptionStats, stats::Month)))]
 pub struct ApiDoc;
 
 /// Liveness plus database connectivity check.
@@ -45,6 +46,8 @@ pub fn app(state: AppState) -> Router {
         .route("/groups", get(groups::list_groups).post(groups::create_group))
         .route("/groups/{id}", get(groups::get_group).patch(groups::rename_group).delete(groups::delete_group))
         .route("/groups/{id}/members", post(groups::add_member))
+        .route("/groups/{id}/stats", get(stats::group_stats))
+        .route("/stats", get(stats::my_stats))
         .route("/groups/{id}/members/{user_id}", delete(groups::remove_member))
         .route("/games", get(sessions::list_games))
         .route("/games/{id}", get(sessions::get_game))

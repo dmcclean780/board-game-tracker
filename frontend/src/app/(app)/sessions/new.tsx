@@ -11,7 +11,7 @@ const STEPS = ["Session", "Setup", "Players", "Save"] as const;
 
 export default function NewSession() {
   const [step, setStep] = useState(0);
-  const { session } = useAuth();
+  const { session, me } = useAuth();
   const [list, setList] = useState<{ id: string; name: string }[] | null>(null);
   const [game, setGame] = useState("");
   const [date, setDate] = useState(new Date().toISOString().slice(0, 10));
@@ -62,7 +62,7 @@ export default function NewSession() {
           <Field label="Duration in minutes (optional)" hint="e.g. 90" keyboardType="number-pad" value={minutes} onChangeText={setMinutes} />
         </>
       )}
-      {game && <GameForm key={game} gameId={game} onChange={setValue} step={gameStep} members={chosen?.members} />}
+      {game && <GameForm key={game} gameId={game} onChange={setValue} step={gameStep} members={chosen ? chosen.members : me ? [me] : []} />}
       {name === "Save" && (
         <>
           <Heading text="Save" />

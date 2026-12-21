@@ -85,7 +85,7 @@ async fn require_owner(db: &PgPool, group: Uuid, user: Uuid) -> Result<(), Fail>
     }
 }
 
-async fn one(db: &PgPool, group: Uuid, user: Uuid) -> Result<Group, Fail> {
+pub(crate) async fn one(db: &PgPool, group: Uuid, user: Uuid) -> Result<Group, Fail> {
     groups_of(db, user, Some(group)).await.map_err(fail)?.pop().ok_or(status(StatusCode::NOT_FOUND))
 }
 

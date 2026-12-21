@@ -11,6 +11,7 @@ export const SECTIONS = [
   { path: "/friends", label: "Friends", icon: "person-add-outline" },
   { path: "/results", label: "Results", icon: "trophy-outline" },
   { path: "/groups", label: "Groups", icon: "people-outline" },
+  { path: "/stats", label: "Stats", icon: "stats-chart-outline" },
   { path: "/settings", label: "Settings", icon: "settings-outline" },
 ] as const;
 
